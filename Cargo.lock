@@ -1305,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "gatehound-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dotenvy",
@@ -1331,7 +1331,7 @@ dependencies = [
 
 [[package]]
 name = "gatehound-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1355,7 +1355,7 @@ dependencies = [
 
 [[package]]
 name = "gatehound-headless"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dotenvy",

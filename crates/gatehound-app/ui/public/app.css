@@ -476,10 +476,6 @@ pre {
 .rail.right .rail-cols { justify-content: flex-start; }
 .rail.left { grid-column: 1; align-items: stretch; }
 .rail.right { grid-column: 3; align-items: stretch; }
-.rail.bottom {
-  grid-column: 1 / -1; grid-row: 2;
-  flex-direction: row; flex-wrap: wrap; justify-content: center; gap: var(--s3);
-}
 .rail-head {
   color: var(--mut); font-size: var(--t-micro); text-transform: uppercase; letter-spacing: .08em;
   font-weight: 600; margin-bottom: calc(var(--s1) * -1);

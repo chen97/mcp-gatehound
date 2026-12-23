@@ -344,7 +344,20 @@ const ADMIN_SAYS: Record<string, string> = {
   "admin/script.delete": "Script deleted",
   "admin/pack.import": "Pack imported",
   "admin/publish.change": "Publishing changed",
+  "admin/client.bundle": "Claude Desktop bundle saved",
+  "admin/app.restart": "App restarted",
 };
+
+/// The calls that name no tool, in words. The filter finds a row by these and by the code.
+const METHOD_SAYS: Record<string, string> = {
+  auth: "Sign-in",
+  initialize: "Connected",
+  "tools/list": "Asked which tools there are",
+};
+
+/// The words for a row that names no tool, if there are any.
+const inWords = (r: { tool: string | null; method: string | null }): string | undefined =>
+  ADMIN_SAYS[r.method ?? ""] ?? (r.tool ? undefined : METHOD_SAYS[r.method ?? ""]);
 
 /// Whether a row is something the operator did rather than a call. The core files it under the
 /// client it was about, so without this a rule you changed for Claude reads as a call Claude made.
@@ -359,7 +372,7 @@ const wasStopped = (r: { decision: string | null }): boolean =>
 function callerHtml(r: RequestLog): string {
   if (isAdmin(r)) return `You${r.response_json ? `: ${brk(r.response_json)}` : ""}`;
   return r.origin === "debug"
-    ? `<span class="by-hand">You, from Debug</span>`
+    ? `You, from Debug`
     : brk(r.identity ?? "Unknown caller");
 }
 
@@ -400,7 +413,7 @@ function outcomeHtml(r: RequestLog, again: boolean): string {
       ? `<button class="ghost rq-again" data-id="${r.id}">Run again…</button>`
       : ""
   }</div>${notes.length ? `<div class="meta">${notes.map(esc).join(" · ")}</div>` : ""}${
-    r.error && !stopped ? `<div class="meta call-error">${brk(r.error)}</div>` : ""
+    r.error && !stopped ? `<div class="meta">${brk(r.error)}</div>` : ""
   }`;
 }
 
@@ -419,11 +432,13 @@ function callsHtml(rows: RequestLog[], again: boolean): string {
     <tbody role="rowgroup">${rows
       .map((r) => {
         // A call the decision stopped went nowhere, though the core still notes where it was bound.
-        const to = wasStopped(r) ? "" : wentTo(r);
+        // Nor did one answered with a result that was already here.
+        const to = wasStopped(r) || r.replayed ? "" : wentTo(r);
+        const words = inWords(r);
         return `<tr role="row" class="clickable" data-id="${r.id}"${r.origin === "debug" ? " data-by-hand" : ""}>
           <td role="cell" class="meta call-when">${ago(r.ts)}</td>
-          <td role="cell"><button class="call-open${isAdmin(r) ? " in-words" : ""}">${
-            ADMIN_SAYS[r.method ?? ""] ?? brk(r.tool ?? r.method ?? "Unknown call")
+          <td role="cell"><button class="call-open${words ? " in-words" : ""}">${
+            words ?? brk(r.tool ?? r.method ?? "Unknown call")
           }</button>
             <div class="meta">${callerHtml(r)}${to ? ` → ${to}` : ""}</div></td>
           <td role="cell">${outcomeHtml(r, again)}</td>
@@ -565,6 +580,15 @@ function focusedRow(el: Element): string | null {
 const rowOf = (el: Element): string | null =>
   el.closest<HTMLElement>("tr[data-id]")?.dataset.id ?? null;
 
+/// The same for the button of a waiting card: which card, and which answer. Only ever that same
+/// button again, never the one that took its place.
+function focusedAnswer(el: Element): string | null {
+  const at = document.activeElement;
+  if (!(at instanceof HTMLButtonElement) || !at.dataset.act || !el.contains(at)) return null;
+  const id = at.closest<HTMLElement>("[data-id]")?.dataset.id;
+  return id ? `[data-id="${CSS.escape(id)}"] button[data-act="${at.dataset.act}"]` : null;
+}
+
 /// The button that opens a logged call, on the screen that is showing.
 const callButton = (id: string): HTMLElement | null =>
   document.querySelector<HTMLElement>(`.screen:not(.hidden) tr[data-id="${CSS.escape(id)}"] .call-open`);
@@ -580,8 +604,10 @@ function paint(el: Element, html: string): boolean {
   // The keyboard may be on a row of the log. The row comes back as a new element, so the focus has
   // to be handed to it, or the next Tab starts again from the top of the window.
   const row = focusedRow(el);
+  const answer = focusedAnswer(el);
   el.innerHTML = html;
   if (row) callButton(row)?.focus({ preventScroll: true });
+  if (answer) el.querySelector<HTMLElement>(answer)?.focus({ preventScroll: true });
   if (scroller && scroller.scrollTop !== y) scroller.scrollTop = y;
   return true;
 }
@@ -1397,8 +1423,14 @@ const RESOLVING_LABEL: Record<Resolution, string> = {
 /// sliding up into the place of one just answered.
 const SETTLE_MS = 600;
 
+/// The cards each place last showed, and since when. Redrawing the same cards, because "1 min ago"
+/// became "2 min ago", moves nothing and so starts no new wait.
+const cardsIn = new Map<string, { ids: string; since: number }>();
+
 function wireApprovals(where = "#approvals"): void {
-  const drawnAt = performance.now();
+  const ids = [...$(where).querySelectorAll<HTMLElement>("[data-id]")].map((c) => c.dataset.id).join(" ");
+  if (cardsIn.get(where)?.ids !== ids) cardsIn.set(where, { ids, since: performance.now() });
+  const drawnAt = cardsIn.get(where)!.since;
   $(where).querySelectorAll<HTMLButtonElement>("button[data-act]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (performance.now() - drawnAt < SETTLE_MS) return;
@@ -1433,10 +1465,13 @@ function wireApprovals(where = "#approvals"): void {
 
 // ---- Live log --------------------------------------------------------------
 
+/// Whether a word is being put together in the filter, as Chinese is.
+let composing = false;
+
 async function renderLog(): Promise<void> {
   const rows = await invoke<RequestLog[]>("requests", { limit: 300 });
   const filtered = rows.filter((r) => {
-    const hay = `${r.identity ?? ""} ${r.tool ?? ""} ${r.method ?? ""}`.toLowerCase();
+    const hay = `${r.identity ?? ""} ${r.tool ?? ""} ${r.method ?? ""} ${inWords(r) ?? ""}`.toLowerCase();
     return (
       (!logFilter || hay.includes(logFilter.toLowerCase())) &&
       (!statusFilter || r.status === statusFilter)
@@ -1473,6 +1508,10 @@ async function renderLog(): Promise<void> {
              </div>`
         : callsHtml(filtered, true)
     }</div>`;
+  // The log redraws by itself too, and half a Chinese word would be thrown away with the box. It is
+  // drawn as soon as the word is finished.
+  if (composing && document.activeElement?.id === "logq") return;
+
   // Every letter typed redraws this card, box and all, so the keyboard goes back to the new box
   // with the caret where it was. Without this the filter took one letter and then stopped.
   const at = document.activeElement;
@@ -1486,13 +1525,16 @@ async function renderLog(): Promise<void> {
   if (caret != null) q?.setSelectionRange(caret, caret);
 
   const filter = (e: Event): void => {
-    // Half a Chinese word is not a filter yet, and redrawing the box would throw it away.
-    if ((e as InputEvent).isComposing) return;
+    if ((e as InputEvent).isComposing) return; // half a word is not a filter yet
     logFilter = (e.target as HTMLInputElement).value;
     void renderLog();
   };
   q?.addEventListener("input", filter);
-  q?.addEventListener("compositionend", filter);
+  q?.addEventListener("compositionstart", () => (composing = true));
+  q?.addEventListener("compositionend", (e) => {
+    composing = false;
+    filter(e);
+  });
   $<HTMLSelectElement>("#logstatus")?.addEventListener("change", (e) => {
     statusFilter = (e.target as HTMLSelectElement).value;
     void renderLog();
@@ -1568,12 +1610,17 @@ async function showRequest(id: number): Promise<void> {
             : ""
         }
         <tr><td class="meta">Decision</td><td>${pill(r.decision)}</td></tr>
-        <tr><td class="meta">Went to</td><td>${
+        <tr><td class="meta">${
+          // A failed call may have been turned back here, by its limit or its arguments.
+          r.status === "error" && !wasStopped(r) && wentTo(r) ? "Meant for" : "Went to"
+        }</td><td>${
           isAdmin(r)
             ? "Nowhere. This is something you did, not a call."
             : wasStopped(r)
               ? `Nowhere. It was stopped first${wentTo(r) ? `; it was meant for ${wentTo(r)}` : ""}.`
-              : wentTo(r) || "Nowhere. The gateway answered it itself."
+              : r.replayed
+                ? "Nowhere this time."
+                : wentTo(r) || "Nowhere. The gateway answered it itself."
         }</td></tr>
         <tr><td class="meta">Outcome</td><td>
           ${pill(r.status)}${
