@@ -248,9 +248,13 @@ const esc = (s: unknown): string =>
 /// `claude-desktop-on-the-mac-mini` is one word to the browser, so in a narrow column it is either
 /// cut off or split in the middle of "desktop". A `<wbr>` after each separator lets it wrap where a
 /// person would, and copying the text still gives the name exactly.
+///
+/// No lookbehind in the pattern: WebKit before Safari 16.4 rejects one as a syntax error, which
+/// would take the whole script with it.
 const brk = (s: unknown): string =>
   String(s ?? "")
-    .split(/(?<=[-_/.:@])(?=[^-_/.:@])/)
+    .replace(/[-_/.:@]+(?=[^-_/.:@])/g, "$&\0")
+    .split("\0")
     .map(esc)
     .join("<wbr>");
 
@@ -301,7 +305,7 @@ const SAYS: Record<string, string> = {
   ask: "Waiting for you",
   "ask→allowed": "Allowed by you",
   "ask→denied": "Refused by you",
-  "read-only": "Ran at once",
+  "read-only": "No approval needed",
   timeout: "No answer in time",
   shutdown: "Gateway stopped first",
   unauthorized: "Not let in",
@@ -322,9 +326,38 @@ function pill(value: string | null | undefined, label?: string): string {
   return `<span class="pill${meaning ? ` ${meaning}` : ""}">${esc(text)}</span>`;
 }
 
+/// The things the operator does that the log records beside the calls.
+const ADMIN_SAYS: Record<string, string> = {
+  "admin/gateway.pause": "Gateway paused",
+  "admin/gateway.resume": "Gateway resumed",
+  "admin/identity.rule": "Rule changed",
+  "admin/identity.forget": "Rule removed",
+  "admin/token.issue": "Token issued",
+  "admin/token.revoke": "Token revoked",
+  "admin/downstream.add": "Downstream added",
+  "admin/tool.rename": "Tool renamed",
+  "admin/tool.delete": "Tool deleted",
+  "admin/tool.add": "Tool added",
+  "admin/tool.describe": "Tool description changed",
+  "admin/script.create": "Script added",
+  "admin/script.update": "Script changed",
+  "admin/script.delete": "Script deleted",
+  "admin/pack.import": "Pack imported",
+  "admin/publish.change": "Publishing changed",
+};
+
+/// Whether a row is something the operator did rather than a call. The core files it under the
+/// client it was about, so without this a rule you changed for Claude reads as a call Claude made.
+const isAdmin = (r: { action_type: string | null }): boolean => r.action_type === "admin";
+
+/// Whether the decision itself ended the call, so nothing was ever sent on.
+const wasStopped = (r: { decision: string | null }): boolean =>
+  r.decision != null && PILL_MEANING[r.decision] === "bad";
+
 /// Who made a call. One fired from the Debug tab says so in words: logged under the owner's
 /// identity, it would otherwise read as a call an agent made.
-function callerHtml(r: { identity: string | null; origin: string | null }): string {
+function callerHtml(r: RequestLog): string {
+  if (isAdmin(r)) return `You${r.response_json ? `: ${brk(r.response_json)}` : ""}`;
   return r.origin === "debug"
     ? `<span class="by-hand">You, from Debug</span>`
     : brk(r.identity ?? "Unknown caller");
@@ -339,12 +372,13 @@ function wentTo(r: { action_type: string | null; upstream: string | null }): str
   return "";
 }
 
-/// "42 ms", "8.1 s", "2 min".
+/// "42 ms", "8.1 s", "1 min 30 s".
 function took(ms: number | null): string {
   if (ms == null) return "";
   if (ms < 1000) return `${ms} ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1).replace(/\.0$/, "")} s`;
-  return `${Math.round(ms / 60_000)} min`;
+  const secs = Math.round(ms / 1000);
+  return `${Math.floor(secs / 60)} min${secs % 60 ? ` ${secs % 60} s` : ""}`;
 }
 
 /// How a logged call ended: one pill that says it, then the detail under it.
@@ -353,7 +387,7 @@ function took(ms: number | null): string {
 /// `ask→denied` `error` is one thing, "you refused it". A decision that stopped the call *is* the
 /// outcome, so it takes the pill; one that let the call through is a detail of what came next.
 function outcomeHtml(r: RequestLog, again: boolean): string {
-  const stopped = r.decision != null && PILL_MEANING[r.decision] === "bad";
+  const stopped = wasStopped(r);
   const main = stopped ? r.decision : r.status;
   const notes = [
     r.replayed ? "Earlier result, sent again" : "",
@@ -378,16 +412,21 @@ function outcomeHtml(r: RequestLog, again: boolean): string {
 ///
 /// The name is a button, so the keyboard can open a row too; the row stays one big target.
 function callsHtml(rows: RequestLog[], again: boolean): string {
-  return `<table class="calls">
-    <thead><tr><th>When</th><th>Call</th><th>What happened</th></tr></thead>
-    <tbody>${rows
+  // Roles spelled out: in a narrow window each row is laid out as a block, and a browser stops
+  // calling a table a table once its rows aren't drawn as one.
+  return `<table class="calls" role="table">
+    <thead><tr role="row"><th role="columnheader">When</th><th role="columnheader">Call</th><th role="columnheader">What happened</th></tr></thead>
+    <tbody role="rowgroup">${rows
       .map((r) => {
-        const to = wentTo(r);
-        return `<tr class="clickable" data-id="${r.id}"${r.origin === "debug" ? " data-by-hand" : ""}>
-          <td class="meta call-when">${ago(r.ts)}</td>
-          <td><button class="call-open">${brk(r.tool ?? r.method ?? "Unknown call")}</button>
+        // A call the decision stopped went nowhere, though the core still notes where it was bound.
+        const to = wasStopped(r) ? "" : wentTo(r);
+        return `<tr role="row" class="clickable" data-id="${r.id}"${r.origin === "debug" ? " data-by-hand" : ""}>
+          <td role="cell" class="meta call-when">${ago(r.ts)}</td>
+          <td role="cell"><button class="call-open${isAdmin(r) ? " in-words" : ""}">${
+            ADMIN_SAYS[r.method ?? ""] ?? brk(r.tool ?? r.method ?? "Unknown call")
+          }</button>
             <div class="meta">${callerHtml(r)}${to ? ` → ${to}` : ""}</div></td>
-          <td>${outcomeHtml(r, again)}</td>
+          <td role="cell">${outcomeHtml(r, again)}</td>
         </tr>`;
       })
       .join("")}</tbody></table>`;
@@ -517,6 +556,19 @@ function forgetPainted(el: Element): void {
   painted.delete(el);
 }
 
+/// The logged call the keyboard is on inside `el`, if it is on one.
+function focusedRow(el: Element): string | null {
+  const at = document.activeElement;
+  return at?.matches(".call-open") && el.contains(at) ? rowOf(at) : null;
+}
+
+const rowOf = (el: Element): string | null =>
+  el.closest<HTMLElement>("tr[data-id]")?.dataset.id ?? null;
+
+/// The button that opens a logged call, on the screen that is showing.
+const callButton = (id: string): HTMLElement | null =>
+  document.querySelector<HTMLElement>(`.screen:not(.hidden) tr[data-id="${CSS.escape(id)}"] .call-open`);
+
 function paint(el: Element, html: string): boolean {
   if (painted.get(el) === html) return false;
   painted.set(el, html);
@@ -525,7 +577,11 @@ function paint(el: Element, html: string): boolean {
   // would read zero and restore nothing.
   const scroller = document.querySelector("main");
   const y = scroller?.scrollTop ?? 0;
+  // The keyboard may be on a row of the log. The row comes back as a new element, so the focus has
+  // to be handed to it, or the next Tab starts again from the top of the window.
+  const row = focusedRow(el);
   el.innerHTML = html;
+  if (row) callButton(row)?.focus({ preventScroll: true });
   if (scroller && scroller.scrollTop !== y) scroller.scrollTop = y;
   return true;
 }
@@ -1334,9 +1390,18 @@ const RESOLVING_LABEL: Record<Resolution, string> = {
   reject_always: "Rejecting…",
 };
 
+/// How long a card must have been where it is before its buttons answer.
+///
+/// A card arrives on its own and pushes the page down, so a click already on its way to something
+/// else can land on "Always allow this", which writes a rule. The same goes for the next card
+/// sliding up into the place of one just answered.
+const SETTLE_MS = 600;
+
 function wireApprovals(where = "#approvals"): void {
+  const drawnAt = performance.now();
   $(where).querySelectorAll<HTMLButtonElement>("button[data-act]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (performance.now() - drawnAt < SETTLE_MS) return;
       const id = btn.closest<HTMLElement>("[data-id]")!.dataset.id!;
       const resolution = btn.dataset.act as Resolution;
       // Every button in the card goes disabled — the card is deciding one thing, so a second
@@ -1408,12 +1473,26 @@ async function renderLog(): Promise<void> {
              </div>`
         : callsHtml(filtered, true)
     }</div>`;
+  // Every letter typed redraws this card, box and all, so the keyboard goes back to the new box
+  // with the caret where it was. Without this the filter took one letter and then stopped.
+  const at = document.activeElement;
+  const held = at && ["logq", "logstatus", "logclear"].includes(at.id) ? at.id : null;
+  const caret = at instanceof HTMLInputElement && held ? at.selectionStart : null;
   if (!paint($("#log"), html)) return;
 
-  $<HTMLInputElement>("#logq")?.addEventListener("input", (e) => {
+  const q = $<HTMLInputElement>("#logq");
+  // Clear filters goes away once it has been pressed; the box it emptied is the next thing to use.
+  if (held) $(held === "logstatus" ? "#logstatus" : "#logq")?.focus({ preventScroll: true });
+  if (caret != null) q?.setSelectionRange(caret, caret);
+
+  const filter = (e: Event): void => {
+    // Half a Chinese word is not a filter yet, and redrawing the box would throw it away.
+    if ((e as InputEvent).isComposing) return;
     logFilter = (e.target as HTMLInputElement).value;
     void renderLog();
-  });
+  };
+  q?.addEventListener("input", filter);
+  q?.addEventListener("compositionend", filter);
   $<HTMLSelectElement>("#logstatus")?.addEventListener("change", (e) => {
     statusFilter = (e.target as HTMLSelectElement).value;
     void renderLog();
@@ -1468,8 +1547,8 @@ async function showRequest(id: number): Promise<void> {
   await stepModal(
     `Request #${r.id}`,
     "xl",
-    () => `<div class="meta">${esc(exactly(r.ts))} · ${esc(r.identity ?? "Unknown caller")}${
-      r.client_name ? ` · ${esc(r.client_name)}` : ""
+    () => `<div class="meta">${esc(exactly(r.ts))} · ${isAdmin(r) ? "You" : esc(r.identity ?? "Unknown caller")}${
+      r.client_name && !isAdmin(r) ? ` · ${esc(r.client_name)}` : ""
     }${
       // Which token, not just which identity: one identity can hold several, and after one is
       // revoked this is the only thing that says which of them made the call.
@@ -1489,7 +1568,13 @@ async function showRequest(id: number): Promise<void> {
             : ""
         }
         <tr><td class="meta">Decision</td><td>${pill(r.decision)}</td></tr>
-        <tr><td class="meta">Went to</td><td>${wentTo(r) || "Nowhere. It was answered by the gateway itself."}</td></tr>
+        <tr><td class="meta">Went to</td><td>${
+          isAdmin(r)
+            ? "Nowhere. This is something you did, not a call."
+            : wasStopped(r)
+              ? `Nowhere. It was stopped first${wentTo(r) ? `; it was meant for ${wentTo(r)}` : ""}.`
+              : wentTo(r) || "Nowhere. The gateway answered it itself."
+        }</td></tr>
         <tr><td class="meta">Outcome</td><td>
           ${pill(r.status)}${
             r.replayed
@@ -1976,7 +2061,7 @@ function downstreamHtml(snap: Snapshot, configFile: string, scripts: ScriptView[
     rows.push({
       key: LOCAL_KEY,
       title: "Local commands",
-      sub: "Run on this machine, never through a shell",
+      sub: "Run on this machine; arguments never pass through a shell",
       tools: take(LOCAL_KEY),
     });
   }
@@ -2015,8 +2100,8 @@ function downstreamHtml(snap: Snapshot, configFile: string, scripts: ScriptView[
     .map((r) => {
       const open = expanded.has(r.key);
       const tools = r.tools.length
-        ? `<table class="fit">
-             <tbody>${r.tools.map(toolRow).join("")}</tbody>
+        ? `<table class="fit" role="table">
+             <tbody role="rowgroup">${r.tools.map(toolRow).join("")}</tbody>
            </table>
            <div class="meta">
              A client reads each name and description. Changing them changes nothing about what a
@@ -2035,7 +2120,7 @@ function downstreamHtml(snap: Snapshot, configFile: string, scripts: ScriptView[
           ${TWIST}
           ${
             r.healthy === undefined
-              ? ""
+              ? `<span class="dot-gap"></span>`
               : `<span class="dot ${r.healthy ? "ok" : "bad"}"
                        title="${r.healthy ? "Answering" : "Not answering its health probe"}"></span>`
           }
@@ -2218,6 +2303,7 @@ function showModal<T>(o: {
         o.size ??
         (o.fields ? "lg" : o.choices ? "md" : (o.body?.join("").length ?? 0) > 260 ? "md" : "sm");
       const returnFocus = document.activeElement as HTMLElement | null;
+      const returnRow = returnFocus?.matches(".call-open") ? rowOf(returnFocus) : null;
       const wrap = document.createElement("div");
       // Appended in its from-state, released on the next frame: that is what gives the
       // transition something to move away from.
@@ -2262,7 +2348,9 @@ function showModal<T>(o: {
         // backdrop sitting over the page.
         wrap.addEventListener("transitionend", () => wrap.remove(), { once: true });
         openModal = null;
-        returnFocus?.focus?.();
+        // The log may have been redrawn while this was open; then it is the same row's new button.
+        if (returnRow && !returnFocus?.isConnected) callButton(returnRow)?.focus();
+        else returnFocus?.focus?.();
         resolve(value);
       };
 
@@ -4136,7 +4224,7 @@ function clientSummary(c: Client, owner: string): string {
         ? `<span class="meta">${plural(live, "token", "tokens")}</span>`
         : c.tokens.length
           ? `<span class="pill bad" title="Every token for this name is revoked. Nothing can present these rules — until something else authenticates as the same name.">No working token</span>`
-          : `<span class="meta">No token, signs in through Cloudflare Access</span>`;
+          : `<span class="meta">No token of its own</span>`;
 
   return `${can} ${holds}`;
 }
@@ -4151,15 +4239,15 @@ function clientCard(c: Client, snap: Snapshot, owner: string): string {
     .join("");
 
   const rules = c.rules.length
-    ? `<table class="fit">
-         <thead><tr><th>Tool</th><th>May it call it?</th><th>Changed</th><th></th></tr></thead>
+    ? `<table class="fit" role="table">
+         <thead><tr role="row"><th role="columnheader">Tool</th><th role="columnheader">May it call it?</th><th role="columnheader">Changed</th><th role="columnheader"></th></tr></thead>
          <tbody>${c.rules
            .map(
-             (r) => `<tr>
-               <td>${r.tool === "*" ? "Every tool" : `<code>${brk(r.tool)}</code>`}</td>
-               <td>${pill(r.decision, RULE_SAYS[r.decision])}</td>
-               <td class="meta">${ago(r.updated_at)}</td>
-               <td><button class="danger ghost cl-forget" data-identity="${esc(r.identity)}" data-tool="${esc(r.tool)}">Remove</button></td>
+             (r) => `<tr role="row">
+               <td role="cell">${r.tool === "*" ? "Every tool" : `<code>${brk(r.tool)}</code>`}</td>
+               <td role="cell">${pill(r.decision, RULE_SAYS[r.decision])}</td>
+               <td role="cell" class="meta">${ago(r.updated_at)}</td>
+               <td role="cell"><button class="danger ghost cl-forget" data-identity="${esc(r.identity)}" data-tool="${esc(r.tool)}">Remove</button></td>
              </tr>`,
            )
            .join("")}</tbody>
@@ -4167,8 +4255,8 @@ function clientCard(c: Client, snap: Snapshot, owner: string): string {
     : `<div class="meta">No rules. Its first call waits here for your decision.</div>`;
 
   const tokens = c.tokens.length
-    ? `<table class="fit">
-         <thead><tr><th>Token</th><th>Last used</th><th></th><th></th></tr></thead>
+    ? `<table class="fit" role="table">
+         <thead><tr role="row"><th role="columnheader">Token</th><th role="columnheader">Last used</th><th role="columnheader"></th><th role="columnheader"></th></tr></thead>
          <tbody>${c.tokens.map(tokenRow).join("")}</tbody>
        </table>`
     : "";
@@ -4477,8 +4565,8 @@ function upstreamIsBeingEdited(): boolean {
 /// already is.
 function toolRow(t: ToolInfo): string {
   if (editingTool?.name === t.name) {
-    return `<tr>
-      <td colspan="2">
+    return `<tr role="row">
+      <td role="cell" colspan="2">
         <div class="row">
           <input id="tf-name" class="f-name" aria-label="Name" value="${esc(editingTool.new_name)}" />
           <input id="tf-desc" class="f-wide" aria-label="Description" value="${esc(editingTool.description)}"
@@ -4497,13 +4585,13 @@ function toolRow(t: ToolInfo): string {
   }
   const facts = [
     t.read_only ? "Only reads" : "",
-    t.idempotent ? "Never runs twice for one request" : "",
+    t.idempotent ? "Repeating a finished request returns the first result" : "",
     t.rate_limit
       ? `At most ${t.rate_limit.per_hour} an hour, ${t.rate_limit.min_spacing_secs} s apart`
       : "",
   ].filter(Boolean);
-  return `<tr>
-    <td><code>${brk(t.name)}</code>
+  return `<tr role="row">
+    <td role="cell"><code>${brk(t.name)}</code>
       ${t.description ? `<div class="meta">${esc(t.description)}</div>` : ""}
       ${
         // What it actually spawns. "exec" on its own says nothing about what you are allowing,
@@ -4511,7 +4599,7 @@ function toolRow(t: ToolInfo): string {
         t.command ? `<div class="meta cmdline">Runs <code>${brk(t.command)}</code></div>` : ""
       }
       ${facts.length ? `<div class="meta">${facts.map(esc).join(" · ")}</div>` : ""}</td>
-    <td class="tool-acts">
+    <td role="cell" class="tool-acts">
       <button class="ghost tf-edit" data-name="${esc(t.name)}">Edit</button>
       <button class="ghost tf-export" data-name="${esc(t.name)}">Export</button>
       <button class="danger tf-delete" data-name="${esc(t.name)}">Delete</button>
@@ -4788,11 +4876,11 @@ function tokenRow(t: TokenInfo): string {
   const state = t.revoked_at
     ? `<span class="pill bad">Revoked</span>`
     : `<span class="pill ok">Works</span>`;
-  return `<tr>
-    <td>${esc(t.name)} <code class="meta token-id">ghd_${esc(t.id)}…</code></td>
-    <td class="meta">${t.last_used_at ? ago(t.last_used_at) : "Never used"}</td>
-    <td>${state}</td>
-    <td>${
+  return `<tr role="row">
+    <td role="cell">${esc(t.name)} <code class="meta token-id">ghd_${esc(t.id)}…</code></td>
+    <td role="cell" class="meta">${t.last_used_at ? ago(t.last_used_at) : "Never used"}</td>
+    <td role="cell">${state}</td>
+    <td role="cell">${
       t.revoked_at
         ? ""
         : `<button class="ghost revoke" data-id="${esc(t.id)}" data-name="${esc(t.name)}" data-identity="${esc(t.identity)}">Revoke</button>`

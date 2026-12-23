@@ -129,7 +129,7 @@ const result = await page.evaluate(() => ({
   open: document.querySelector("#dbg-open")?.textContent,
   error: !!document.querySelector("#debug-form .field.invalid"),
 }));
-r.check(result.text.includes("3 matches") && result.text.includes("Ran at once"),
+r.check(result.text.includes("3 matches") && result.text.includes("No approval needed"),
   "the result shows the decision and the whole response",
   `result: ${result.text.replace(/\s+/g, " ").trim()}`);
 r.check(result.open === "Request #9", "the result links to the new log row", `link reads ${result.open}`);

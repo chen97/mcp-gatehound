@@ -324,6 +324,7 @@ td, .svc-name, .tile-label, h3 code { overflow-wrap: break-word; min-width: 0; }
   background: none; border: 0; border-radius: var(--r-xs, 6px); padding: 0; min-height: 24px; max-width: 100%;
   overflow-wrap: break-word;
 }
+.call-open.in-words { font-family: inherit; }
 .call-open:hover { background: none; color: var(--ac-tx); }
 .calls .call-when { padding-top: 13px; }
 .call-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s1) var(--s2); min-height: 24px; margin-bottom: 2px; }
@@ -336,7 +337,8 @@ td, .svc-name, .tile-label, h3 code { overflow-wrap: break-word; min-width: 0; }
 
 @container (max-width: 520px) {
   .calls, .calls tbody, .fit, .fit tbody, .kv, .kv tbody { display: block; }
-  .calls thead, .fit thead { display: none; }
+  /* Out of sight, still read out. */
+  .calls thead, .fit thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .calls tr, .fit tr { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s3); padding: 10px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
   .calls tr:last-child, .fit tr:last-child, .kv tr:last-child { border-bottom: 0; }
   .calls td, .fit td { padding: 0; border: 0; width: auto; }
@@ -417,7 +419,7 @@ pre {
 .svc-head:hover code { color: var(--ac-tx); }
 .svc-head code { transition: color 160ms var(--ease-out); }
 /* Centred on the first line of the name beside it, however many lines that takes. */
-.svc-head > .dot { margin-top: 7px; }
+.svc-head > .dot, .svc-head > .dot-gap { margin-top: 7px; }
 .svc-name { flex: 1 1 0; display: flex; flex-direction: column; font-weight: 550; line-height: 22px; }
 .svc-name .meta { font-weight: 400; line-height: 1.5; }
 .svc-facts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s1) var(--s2); max-width: 60%; min-height: 22px; }
@@ -434,6 +436,9 @@ pre {
   .svc-facts { flex: 1 1 100%; max-width: none; justify-content: flex-start; padding-left: 28px; }
   .svc-facts .meta { text-align: left; }
 }
+
+/* A webview too old for container queries can't restack a table, so there it scrolls in its card. */
+@supports not (container-type: inline-size) { .card:has(table), .board-card { overflow-x: auto; } }
 
 /* ---- The board on Home ------------------------------------------------------------
    One chip in the middle, and everything that talks to it around the edge. Every tile is a

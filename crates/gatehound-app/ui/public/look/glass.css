@@ -54,6 +54,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .top { align-items: flex-end; }
 .top-title { display: flex; flex-direction: column; }
 .top h1 { font-size: var(--t-4xl); font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+@media (max-width: 359px) { .top h1 { font-size: min(var(--t-4xl), 34px); } }   /* at Largest, a longer title split in the middle of the word */
 .top .meta.eyebrow {
   order: -1; margin-bottom: var(--s1);
   font-size: var(--t-sm); font-weight: 600; text-transform: uppercase; letter-spacing: .06em;
