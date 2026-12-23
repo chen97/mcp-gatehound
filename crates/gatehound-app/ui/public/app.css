@@ -332,8 +332,6 @@ td, .svc-name, .tile-label, h3 code { overflow-wrap: break-word; min-width: 0; }
 /* ---- Tables that have to fit any card ----
    Side by side while there is room; under that every row becomes a block, its name on a line of
    its own and the rest wrapping under it. Nothing scrolls sideways, so nothing is out of sight. */
-.fit td { vertical-align: top; }
-.fit td.tool-acts { vertical-align: middle; }
 .token-id { white-space: nowrap; }
 
 @container (max-width: 520px) {

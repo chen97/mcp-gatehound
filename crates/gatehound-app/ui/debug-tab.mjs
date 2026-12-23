@@ -67,7 +67,7 @@ r.check(
   `Run again on rows ${JSON.stringify(again)}, wanted only 7`,
 );
 const marked = await page.$$eval("#log tbody tr", (rows) =>
-  rows.map((tr) => [tr.dataset.id, !!tr.querySelector(".pill[title]")]),
+  rows.map((tr) => [tr.dataset.id, tr.hasAttribute("data-by-hand") && tr.textContent.includes("You, from Debug")]),
 );
 r.check(
   JSON.stringify(marked) === JSON.stringify([["8", true], ["7", false], ["6", false]]),
@@ -129,7 +129,7 @@ const result = await page.evaluate(() => ({
   open: document.querySelector("#dbg-open")?.textContent,
   error: !!document.querySelector("#debug-form .field.invalid"),
 }));
-r.check(result.text.includes("3 matches") && result.text.includes("read-only"),
+r.check(result.text.includes("3 matches") && result.text.includes("Ran at once"),
   "the result shows the decision and the whole response",
   `result: ${result.text.replace(/\s+/g, " ").trim()}`);
 r.check(result.open === "Request #9", "the result links to the new log row", `link reads ${result.open}`);

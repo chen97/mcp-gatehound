@@ -359,7 +359,7 @@ function outcomeHtml(r: RequestLog, again: boolean): string {
     r.replayed ? "Earlier result, sent again" : "",
     r.decision === "ask→allowed" ? SAYS[r.decision] : "",
     // How long a refusal took says nothing; how long a held call waited does.
-    !stopped ? took(r.duration_ms) : r.decision === "timeout" ? `after ${took(r.duration_ms)}` : "",
+    !stopped ? took(r.duration_ms) : r.decision === "timeout" ? `After ${took(r.duration_ms)}` : "",
   ].filter(Boolean);
   return `<div class="call-head">${pill(main)}${
     again && canRunAgain(r)
