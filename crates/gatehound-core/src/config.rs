@@ -1309,8 +1309,8 @@ mod tests {
 
     #[test]
     fn a_command_resolves_however_this_platform_spells_it() {
-        // The running test binary is `…/deps/gatehound_core-<hash>` on Unix and the same with
-        // `.exe` on Windows, so it exercises the absolute-path branch on both.
+        // The running test binary is `…/gatehound_core-<hash>` on Unix and the same with `.exe`
+        // on Windows, so it exercises the absolute-path branch on both.
         let me = std::env::current_exe().unwrap();
         assert!(resolve_command(&me.display().to_string()).is_ok());
 
