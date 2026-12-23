@@ -128,7 +128,7 @@ main { overflow-y: scroll; scrollbar-gutter: stable; container: main / inline-si
 /* Anything a click can scroll to stops short of the window edge rather than flush against it.
    `scroll-margin` is the declarative half of that; `block: "nearest"` is the other half, and
    neither works without the other. Zero specificity, so it never competes with a real rule. */
-:where(.card, .checks, .row, table, input, select, textarea) { scroll-margin-block: var(--s4); }
+:where(.card, .checks, .row, table, button, input, select, textarea) { scroll-margin-block: var(--s4); }
 .card h3 { margin: 0 0 var(--s1); }
 /* A second heading inside one card. */
 .card h3.sub { margin-top: var(--s5); }
@@ -262,11 +262,13 @@ input::placeholder { color: var(--mut); }
 input:not(:where([type="checkbox"], [type="radio"])):hover,
 select:hover { border-color: var(--mut); }
 
-/* One focus treatment everywhere, and only for keyboard users. */
-:is(button, input, select, [tabindex]):focus-visible {
-  outline: none;
+/* One focus treatment everywhere, and only for keyboard users. An outline, not a pale ring: most of
+   what the keyboard stops on here (a row, a screen in the sidebar, a grey button) has no border to
+   recolour, and WebKit draws no box-shadow on a native select. */
+:is(button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 2px;
   border-color: var(--ac);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ac) 25%, transparent);
 }
 
 .checks { display: grid; gap: var(--s1); margin-top: var(--s3); }
@@ -815,10 +817,7 @@ body.unwatched .chip .pill.hot::after { animation-play-state: paused; }
   line-height: 1.55;
   tab-size: 2;
 }
-.script-edit-area:focus {
-  outline: none;
-  border-color: var(--ac);
-}
+.script-edit-area:focus { border-color: var(--ac); }
 /* The Debug tab's arguments: a JSON object of a few fields, not a program, so it starts shorter
    and still grows by hand. */
 .script-edit-area.debug-args { min-height: 160px; }
@@ -1033,9 +1032,8 @@ body.unwatched .chip .pill.hot::after { animation-play-state: paused; }
 /* Selected state, case 2b: the radio dot carries the selection, so the card takes only the
    35% accent border and keeps its `--panel-2` bed. One border value for every checked control. */
 .modal-choice:has(input:checked) { border-color: color-mix(in srgb, var(--ac) 35%, transparent); }
-.modal-choice:has(input:focus-visible) {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ac) 25%, transparent);
-}
+.modal-choice:has(input:focus-visible) { outline: 2px solid var(--ac); outline-offset: 2px; }
+.modal-choice input:focus-visible { outline: none; }
 .modal-choice-text { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
 .modal-choice-label { font-weight: 600; }
 .modal-label { font-weight: 600; font-size: var(--t-md); }
