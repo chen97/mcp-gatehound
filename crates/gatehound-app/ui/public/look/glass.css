@@ -1,4 +1,4 @@
-/* Design system v2.0 — the canonical look layer, "Soft glass". Loaded after the site's own
+/* Design system v2.1 — the canonical look layer, "Soft glass". Loaded after the site's own
    component CSS on every page; every value comes from tokens.css. Its source is public/glass.css
    in chen97/todo: edit it there, never in a copy. Other repos copy this file and tokens.css as-is
    with tools/sync-look.sh, some of them public, so keep people's names, hostnames and issue keys
@@ -12,11 +12,29 @@
 
 /* ------------------------------------------------------------ shell geometry */
 
-:root { --tabbar-h: 64px; --side-w: 256px; }
+:root { --tabbar-h: 64px; --side-w: 256px; --page-x: var(--s6); }
+/* A laptop window (1024 to 1279px): the content gets the room, the sidebar and the page edge give it.
+   Above normal text size the sidebar grows a little (232px at Largest), so a label keeps its last letters beside a count. */
+@media (min-width: 1024px) and (max-width: 1279px) { :root { --side-w: calc(208px + max(0px, (var(--t-scale) - 1) * 48px)); --page-x: var(--s5); } }
+
+/* A page says what it is on <html>, so it needs no overrides of its own:
+     data-app="desktop"     the window of a desktop app (a web view). It keeps the sidebar and the desktop
+                            sizes however narrow the window is; touch sizes come only with a touch screen.
+     data-side="controls"   the sidebar holds controls (search, a form, filters), not only links: 256px always. */
+@media (max-width: 1023px) { :root[data-app="desktop"] { --side-w: calc(208px + max(0px, (var(--t-scale) - 1) * 48px)); --page-x: var(--s5); } }
+:root[data-side="controls"] { --side-w: 256px; }
+
+/* A phone never enlarges text by itself, and one long word or address never widens a page. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { overflow-wrap: break-word; }
 
 /* Reduced transparency: no blur anywhere (tokens.css makes every surface solid and drops the mesh). */
 @media (prefers-reduced-transparency: reduce) {
   *, *::before, *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+}
+/* A browser that can't blur gets a solid bar, sheet and toast: without the blur, the page's words read through them. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root, :root[data-theme], :root:not([data-theme]) { --bar-glass: var(--panel); }
 }
 
 /* ------------------------------------------------------------ the page */
@@ -43,10 +61,14 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .top .meta:not(.eyebrow) { margin-top: var(--s1); }
 .top-actions { align-self: center; }
 .top .back { align-self: center; }
+/* Beside the title, the icon buttons share one centre line with the control they stand next to. */
+@media (min-width: 761px) { .top:has(.segmented:not([hidden])) .top-actions { align-self: flex-end; min-height: calc(var(--ctl-h) + 6px); align-items: center; } }
 
 /* The person switch: a frosted segmented control. */
 .segmented { background: var(--in); border: 0; border-radius: 14px; padding: 2px; }
 .segmented a, .segmented button { border-radius: 12px; font-weight: 600; }
+/* On a phone, and in any window this narrow, a long label wraps inside its segment at the largest text size; the page never widens. */
+@media (max-width: 760px) { .segmented :is(a, button) { min-width: 0; padding-inline: 6px; white-space: normal; text-align: center; line-height: 1.25; } }
 .segmented a[aria-current="page"],
 .segmented button[aria-pressed="true"], .segmented button[aria-checked="true"] {
   background: var(--glass-2); border-color: transparent; box-shadow: 0 2px 8px rgba(40, 50, 120, .12);
@@ -63,12 +85,15 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
   background: var(--glass); border: 1px solid var(--glass-line); box-shadow: var(--glass-shadow);
   border-radius: var(--r-card);
 }
-.card { padding: var(--s4) 18px var(--s2); margin-bottom: var(--s4); }   /* 18: the mockup's inset, between --s4 and --s5 */
+.card { padding: var(--s4) 18px; margin-bottom: var(--s4); }   /* 18: the mockup's inset, between --s4 and --s5 */
+/* The bottom follows the last thing in the card: rows bring their own space, so only a card that ends in them keeps 8px.
+   :where keeps it as weak as .card itself, so a card with a padding of its own keeps that. */
+:where(.card):has(> :where(.tasks, .rows, table, .table-wrap):last-child) { padding-bottom: var(--s2); }
 .card.quickadd { padding: 6px 6px 6px var(--s3); border-radius: 18px; }
 .card.pet-scene { padding: 0; }
 .card h3, .card-head h3 { font-size: var(--t-xl); font-weight: 700; letter-spacing: -0.015em; }
-@media (max-width: 760px) { .card h3, .card-head h3 { font-size: var(--t-2xl); } }
-.card-head { align-items: center; margin-bottom: var(--s1); }
+@media (max-width: 760px) { :where(:root:not([data-app="desktop"])) :is(.card, .card-head) h3 { font-size: var(--t-2xl); } }
+.card-head { align-items: center; flex-wrap: wrap; row-gap: 0; margin-bottom: var(--s1); }
 .card-head h3 .badge, .card h3 .badge { background: var(--in); color: var(--mut); padding: 1px 8px; font-size: var(--t-xs); vertical-align: 2px; }
 .card-head a { font-size: var(--t-md); font-weight: 500; }
 .card .empty { background: none; box-shadow: none; border: 0; }
@@ -155,7 +180,10 @@ button.primary:disabled { background: var(--in); box-shadow: none; filter: none;
 button.ghost { background: var(--in); border-color: transparent; color: var(--tx); }
 button.ghost:hover { background: var(--line-strong); }
 a.button { border-radius: var(--r-full); background: var(--in); border-color: transparent; color: var(--tx); }
-.icon-btn { border-radius: var(--r-full); }
+.icon-btn { border-radius: var(--r-full); width: calc(36px * var(--t-scale)); min-height: calc(36px * var(--t-scale)); }
+.icon-btn svg { width: 20px; height: 20px; }
+@media (pointer: coarse) { .icon-btn { width: 44px; min-height: 44px; } .icon-btn svg { width: 22px; height: 22px; } }
+@media (max-width: 760px) { :where(:root:not([data-app="desktop"])) .icon-btn { width: 44px; min-height: 44px; } :where(:root:not([data-app="desktop"])) .icon-btn svg { width: 22px; height: 22px; } }
 .segmented button { background: transparent; }
 .day-picks button[aria-pressed="true"], .textsize button[aria-pressed="true"] { background: var(--grad); }
 .swatches button, .pet-poke { background: none; }
@@ -163,10 +191,37 @@ a.button { border-radius: var(--r-full); background: var(--in); border-color: tr
 input:not(:where([type="checkbox"], [type="radio"])), select, textarea {
   background: color-mix(in srgb, var(--panel) 70%, transparent); border-color: var(--line-strong); border-radius: 12px;
 }
+/* Touch: every field is a 44px target. Set here because a site's own field rule often follows its touch rule. */
+@media (pointer: coarse) { input:not(:where([type="checkbox"], [type="radio"])), select { min-height: 44px; } }
+@media (max-width: 760px) { :where(:root:not([data-app="desktop"])) input:not(:where([type="checkbox"], [type="radio"])), :where(:root:not([data-app="desktop"])) select { min-height: 44px; } }
+/* A native tick in dark: --ac is 2.99:1 on a raised row at the mesh's brightest, --ac-tx is 4.36. */
+:root[data-theme="dark"] :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--ac-tx); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--ac-tx); } }
 .quickadd .qa-field input { background: transparent; border-color: transparent; }
 .quickadd .qa-field input:focus-visible { border-color: var(--ac); }
 .quickadd .qa-main button.primary { padding-inline: 18px; }
 .check { background: var(--glass-2); border-color: var(--line); border-radius: 14px; }
+
+/* The switch: one setting that takes effect at once. <input type="checkbox" role="switch" class="switch"> inside
+   the label that names it; the whole label is the target, so the site gives that row its height (44px on touch). Off is a ring and a knob in --mut; on is filled, and
+   the knob is larger and on the other side, so the state never rests on colour alone. */
+input.switch {
+  appearance: none; -webkit-appearance: none; box-sizing: border-box; flex: none; position: relative; margin: 0; cursor: pointer;
+  width: calc(34px * var(--t-scale)); height: calc(20px * var(--t-scale)); border-radius: var(--r-full);
+  background: transparent; border: 1.5px solid var(--mut);
+  transition: background var(--d-fast) var(--ease-out), border-color var(--d-fast) var(--ease-out);
+}
+input.switch::before {
+  content: ""; position: absolute; top: 50%; left: calc(3px * var(--t-scale)); translate: 0 -50%;
+  width: calc(11px * var(--t-scale)); height: calc(11px * var(--t-scale)); border-radius: var(--r-full); background: var(--mut);
+  transition: translate var(--d-fast) var(--ease-out), scale var(--d-fast) var(--ease-out);
+}
+input.switch:checked { background: var(--ac-fill); border-color: var(--ac-tx); }
+input.switch:checked::before { background: var(--on-accent); translate: calc(14px * var(--t-scale)) -50%; scale: 1.25; }
+input.switch:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; box-shadow: none; }
+input.switch:disabled { opacity: .5; cursor: default; }
+.check input.switch:disabled { opacity: 1; }   /* the row is dimmed already */
+@media (forced-colors: active) { input.switch::before, input.switch:checked::before { background: ButtonText; } }
 
 /* ------------------------------------------------------------ habits strip, principle */
 
@@ -215,7 +270,7 @@ main { padding-bottom: calc(var(--tabbar-h) + var(--s6) + env(safe-area-inset-bo
 .side .in-more, .side .nav-settings { display: none; }
 .nav-item {
   flex: 1 1 0; min-height: 52px; border-radius: 26px; position: relative;
-  font-size: var(--t-xs); font-weight: 600; gap: 2px; background: none; border: 0; padding: 0; color: var(--mut);
+  font-size: min(var(--t-xs), 14px); font-weight: 600; gap: 2px; background: none; border: 0; padding: 0; color: var(--mut);   /* 14: five labels fit a 320px phone at the largest text size */
 }
 .nav-item svg { width: 24px; height: 24px; padding: 0; stroke-width: 1.8; }
 @media (max-width: 1023px) { .nav-item svg { padding-inline: 0; } }
@@ -278,7 +333,7 @@ main { padding-bottom: calc(var(--tabbar-h) + var(--s6) + env(safe-area-inset-bo
   @media (hover: hover) and (pointer: fine) { .nav-item:hover:not([aria-current="page"]) { background: var(--in); } }
   .nav-count { display: block; margin-left: auto; color: var(--mut); font-size: var(--t-xs); }
   .nav-count:empty { display: none; }
-  main { padding: 36px var(--s6) var(--s6); }
+  main { padding: 36px var(--page-x) var(--s6); }
   .toast-host { left: calc(var(--side-w) + 24px); bottom: var(--s5); }
 }
 .brand-mark { display: none; }
@@ -287,11 +342,44 @@ main { padding-bottom: calc(var(--tabbar-h) + var(--s6) + env(safe-area-inset-bo
   .brand-mark svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 }
 
+/* A desktop app's window keeps the sidebar at every size and never gets the tab bar. These are the rules of
+   the two 1024px blocks above, word for word, for a window under 1024px; test/look.test.ts fails if they part. */
+@media (max-width: 1023px) {
+  :where(:root[data-app="desktop"]) .app { display: grid; }
+  :where(:root[data-app="desktop"]) .side { justify-content: flex-start; }
+  :where(:root[data-app="desktop"]) .app { grid-template-columns: calc(var(--side-w) + 24px) minmax(0, 1fr); }
+  :where(:root[data-app="desktop"]) .side {
+    position: sticky; top: 12px; left: auto; right: auto; bottom: auto; margin: 12px;
+    height: calc(100vh - 24px); border-radius: 26px; padding: 28px var(--s4) 20px;
+    background: var(--glass); -webkit-backdrop-filter: none; backdrop-filter: none;
+    flex-direction: column; gap: 2px;
+  }
+  :where(:root[data-app="desktop"]) .side .in-more { display: flex; }
+  :where(:root[data-app="desktop"]) .side .nav-more { display: none; }
+  :where(:root[data-app="desktop"]) .side .brand { display: flex; align-items: center; gap: 10px; padding: 0 var(--s3) var(--s5); font-size: var(--t-xl); font-weight: 700; }
+  :where(:root[data-app="desktop"]) .nav-item {
+    flex: none; flex-direction: row; justify-content: flex-start; gap: var(--s3);
+    min-height: 40px; padding: 0 var(--s3); border-radius: 12px;
+    font-size: var(--t-base); font-weight: 500; color: var(--tx);
+  }
+  :where(:root[data-app="desktop"]) .nav-item svg { width: 20px; height: 20px; color: var(--mut); }
+  :where(:root[data-app="desktop"]) .nav-item[aria-current="page"] { background: var(--glass-2); color: var(--tx); font-weight: 650; box-shadow: 0 2px 8px rgba(40, 50, 120, .08); }
+  :where(:root[data-app="desktop"]) .nav-item[aria-current="page"] svg { color: var(--ac-tx); }
+  :where(:root[data-app="desktop"]) .nav-item[aria-current="page"]::before { content: none; }
+  @media (hover: hover) and (pointer: fine) { :where(:root[data-app="desktop"]) .nav-item:hover:not([aria-current="page"]) { background: var(--in); } }
+  :where(:root[data-app="desktop"]) .nav-count { display: block; margin-left: auto; color: var(--mut); font-size: var(--t-xs); }
+  :where(:root[data-app="desktop"]) .nav-count:empty { display: none; }
+  :where(:root[data-app="desktop"]) main { padding: 36px var(--page-x) var(--s6); }
+  :where(:root[data-app="desktop"]) .toast-host { left: calc(var(--side-w) + 24px); bottom: var(--s5); }
+  :where(:root[data-app="desktop"]) .brand-mark { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: var(--grad); color: #fff; }
+  :where(:root[data-app="desktop"]) .brand-mark svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+}
+
 /* ------------------------------------------------------------ floating surfaces */
 
 .modal { background: var(--panel); border-color: var(--glass-line); border-radius: 26px; }
 .modal-back { -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
-@media (max-width: 760px) { .modal-sheet { border-radius: 0; } }
+@media (max-width: 760px) { :where(:root:not([data-app="desktop"])) .modal-sheet { border-radius: 0; } }
 .toast {
   border-radius: 20px; background: var(--bar-glass); border-color: var(--glass-line);
   -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6);
@@ -303,6 +391,7 @@ main { padding-bottom: calc(var(--tabbar-h) + var(--s6) + env(safe-area-inset-bo
 @media (prefers-reduced-motion: reduce) {
   .task-tick input:checked:focus, .habit-chip input:checked:focus { animation: none; }
   .more-sheet[open] { animation: none; }
+  input.switch, input.switch::before { transition: none; }
 }
 
 /* A wrapped meta line never starts with a stray "·": the separator hangs in the gap before its

@@ -1,4 +1,4 @@
-/* Design system v2.0 — the canonical token block. This file IS the standard.
+/* Design system v2.1 — the canonical token block. This file IS the standard.
    Its source is public/tokens.css in chen97/todo: edit it there, never in a copy. Other repos
    copy this file and glass.css as-is with tools/sync-look.sh, some of them public, so keep
    people's names, hostnames and issue keys out of every comment here.
@@ -22,7 +22,7 @@
   --glass-2: rgba(255, 255, 255, .1);       /* a raised thing on a card; the pressed segment */
   --glass-line: rgba(255, 255, 255, .1);    /* every glass edge, 1px */
   --glass-shadow: 0 12px 32px -10px rgba(0, 0, 0, .6);
-  --bar-glass: rgba(30, 32, 52, .72);       /* what floats and blurs: tab bar, sheet, toast */
+  --bar-glass: rgba(30, 32, 52, .8);        /* what floats and blurs: tab bar, sheet, toast. .8: a label on it keeps 4.5:1 whatever scrolls behind */
   --mesh: radial-gradient(60% 50% at 8% 0%, #19204d 0, transparent 70%),
           radial-gradient(50% 40% at 100% 8%, #2c1636 0, transparent 70%),
           radial-gradient(60% 50% at 40% 100%, #0c2e2c 0, transparent 70%);
@@ -39,7 +39,7 @@
   --ac-fill: #5a50ec;     /* a filled surface, white ink */
   --ac-hover: #6a61f0;    /* hover on a filled surface */
   --grad: linear-gradient(135deg, #6a60f0, #4a40dc);       /* the primary button, a done tick */
-  --grad-soft: linear-gradient(90deg, #8e85ff, #5a50ec);   /* a progress fill */
+  --grad-soft: linear-gradient(90deg, #aaa3ff, #c6c1ff);   /* a progress fill: 3:1 or more on its track, on the brightest bed */
 
   /* ---- Status: what happened to an operation ---- */
   --ok: #5ccb8b;  --ok-tx: #5ccb8b;       /* ran / succeeded / granted */
@@ -85,15 +85,17 @@
   /* ---- The user text-size factor ---- */
   --t-scale: 1;                                              /* .875 | 1 | 1.125 | 1.25 | 1.5 */
   --t-scale-display: calc(1 + (var(--t-scale) - 1) * 0.5);   /* damped — display type only */
+  --t-device: 1;                                             /* 1.125 on a phone, set below: a phone is read at arm's length */
+  --t-ui: min(var(--t-scale) * var(--t-device), 1.5);        /* what the UI scale multiplies by; Largest is the ceiling on a phone too */
 
   /* ---- Type: the UI scale ---- */
-  --t-micro: calc(10px * var(--t-scale));
-  --t-xs: calc(11px * var(--t-scale));
-  --t-sm: calc(12px * var(--t-scale));
-  --t-md: calc(12.5px * var(--t-scale));
-  --t-base: calc(13.5px * var(--t-scale));
-  --t-lg: calc(15px * var(--t-scale));
-  --t-xl: calc(17px * var(--t-scale));
+  --t-micro: calc(11px * var(--t-ui));
+  --t-xs: calc(11px * var(--t-ui));
+  --t-sm: calc(12px * var(--t-ui));
+  --t-md: calc(12.5px * var(--t-ui));
+  --t-base: calc(13.5px * var(--t-ui));
+  --t-lg: calc(15px * var(--t-ui));
+  --t-xl: calc(17px * var(--t-ui));
 
   /* ---- Type: the display scale ---- */
   --t-2xl: calc(20px * var(--t-scale-display));
@@ -130,6 +132,11 @@
   color-scheme: dark light;
 }
 
+/* A phone gets every UI step an eighth larger: body 15.2px, second line 13.5px, nothing under 12px.
+   The display scale and the spacing stay as they are. A desktop app's narrow window is not a phone: with
+   data-app="desktop" on <html> it keeps the desktop sizes (glass.css, "shell geometry"). */
+@media (max-width: 760px) { :root:where(:not([data-app="desktop"])) { --t-device: 1.125; } }
+
 /* Light: when the device asks for light and no theme button holds dark, or when one holds light. */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
@@ -137,7 +144,7 @@
     --in: rgba(19, 22, 40, .06); --line: rgba(19, 22, 40, .08); --line-strong: rgba(19, 22, 40, .16);
     --glass: rgba(255, 255, 255, .62); --glass-2: rgba(255, 255, 255, .8); --glass-line: rgba(255, 255, 255, .85);
     --glass-shadow: 0 1px 1px rgba(20, 30, 70, .04), 0 12px 32px -10px rgba(40, 50, 120, .18);
-    --bar-glass: rgba(255, 255, 255, .6);
+    --bar-glass: rgba(255, 255, 255, .8);
     --mesh: radial-gradient(60% 50% at 8% 0%, #dbe2ff 0, transparent 70%),
             radial-gradient(50% 40% at 100% 8%, #fbe0ef 0, transparent 70%),
             radial-gradient(60% 50% at 40% 100%, #d9f2ea 0, transparent 70%);
@@ -158,7 +165,7 @@
   --in: rgba(19, 22, 40, .06); --line: rgba(19, 22, 40, .08); --line-strong: rgba(19, 22, 40, .16);
   --glass: rgba(255, 255, 255, .62); --glass-2: rgba(255, 255, 255, .8); --glass-line: rgba(255, 255, 255, .85);
   --glass-shadow: 0 1px 1px rgba(20, 30, 70, .04), 0 12px 32px -10px rgba(40, 50, 120, .18);
-  --bar-glass: rgba(255, 255, 255, .6);
+  --bar-glass: rgba(255, 255, 255, .8);
   --mesh: radial-gradient(60% 50% at 8% 0%, #dbe2ff 0, transparent 70%),
           radial-gradient(50% 40% at 100% 8%, #fbe0ef 0, transparent 70%),
           radial-gradient(60% 50% at 40% 100%, #d9f2ea 0, transparent 70%);
@@ -179,5 +186,5 @@
 
 /* Reduced transparency: solid surfaces and no mesh. glass.css also removes every blur. */
 @media (prefers-reduced-transparency: reduce) {
-  :root, :root[data-theme] { --glass: var(--panel); --glass-2: var(--panel-2); --bar-glass: var(--panel); --mesh: none; }
+  :root, :root[data-theme], :root:not([data-theme]) { --glass: var(--panel); --glass-2: var(--panel-2); --bar-glass: var(--panel); --mesh: none; }
 }

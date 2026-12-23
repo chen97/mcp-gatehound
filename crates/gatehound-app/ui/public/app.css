@@ -1,6 +1,6 @@
 /* MCP Gatehound — the window's components.
  *
- * Design system v2.0, the to-do "Soft glass" look. The tokens and the glass layer are not here:
+ * Design system v2.1, the to-do "Soft glass" look. The tokens and the glass layer are not here:
  * they are copied verbatim from chen97/todo into public/look/ by tools/sync-look.sh, and
  * index.html loads tokens.css, this file (public/app.css), glass.css, then shell.css. This file never declares a
  * token. The rules that matter and are easy to lose:
@@ -37,6 +37,7 @@ h1 { margin: 0; }
 .top-title { flex: 1; min-width: 0; }
 .top .meta { margin-bottom: 0; }
 .top .meta .dot { margin-right: var(--s2); vertical-align: 1px; }
+.top .meta { overflow-wrap: anywhere; }
 .top .meta:empty { display: none; }
 .top-actions { display: flex; gap: var(--s1); }
 
@@ -83,11 +84,12 @@ table.args input { width: 100%; }
    straight right edge down the table; the column itself takes only what it needs. */
 /* The command a tool runs, under its action. Wraps rather than truncating: a path elided in
    the middle is exactly the part worth reading, and this is the answer to "what am I allowing?" */
-.cmdline { margin-top: 3px; max-width: 42ch; }
+.cmdline { margin-top: 3px; }
 .cmdline code { font-size: var(--t-xs); color: var(--tx); opacity: .8; overflow-wrap: anywhere; }
 
 td.tool-acts { white-space: nowrap; width: 1%; }
 td.tool-acts button + button { margin-left: 6px; }
+.meta.where { margin-top: var(--s3); }
 
 .badge {
   background: var(--in); color: var(--mut); border-radius: var(--r-full);
@@ -122,16 +124,15 @@ main { overflow-y: scroll; scrollbar-gutter: stable; container: main / inline-si
 /* ---- Cards ----------------------------------------------------------------- */
 
 /* The glass card: glass.css sets the surface, edge, radius and padding. */
-.card { margin-bottom: var(--s4); padding-bottom: var(--s4); }
-/* A table wider than its card scrolls inside the card rather than running out of it: the sidebar
-   takes its share of a narrow window first, and the log has eight columns. */
-.card:has(table) { overflow-x: auto; }
-
+.card { margin-bottom: var(--s4); }
 /* Anything a click can scroll to stops short of the window edge rather than flush against it.
    `scroll-margin` is the declarative half of that; `block: "nearest"` is the other half, and
    neither works without the other. Zero specificity, so it never competes with a real rule. */
 :where(.card, .checks, .row, table, input, select, textarea) { scroll-margin-block: var(--s4); }
 .card h3 { margin: 0 0 var(--s1); }
+/* A second heading inside one card. */
+.card h3.sub { margin-top: var(--s5); }
+.card > .meta + .meta, .row + .meta { margin-top: var(--s2); }
 /* The sentence under a heading explains the card; it is not body copy and should not run the
    full width of a wide window. */
 .card > .meta { max-width: 68ch; }
@@ -199,6 +200,14 @@ body.unwatched .skel { animation-play-state: paused; }
 /* ---- Controls -------------------------------------------------------------- */
 
 .row { display: flex; gap: var(--s2); margin-top: var(--s3); flex-wrap: wrap; align-items: center; }
+/* A label and its field. The field takes what is left, up to a readable width; when the two no longer
+   fit side by side the field drops under its label. A fixed 320px ran past the card in a narrow window. */
+label[data-lab] { flex: 0 0 120px; }
+.f-wide { flex: 1 1 200px; min-width: 0; max-width: 420px; }
+.f-name { flex: 0 1 200px; min-width: 0; }
+/* The two sides of an answer: yes, and no. Each stays together when the row wraps. */
+.answers { justify-content: space-between; }
+.answers > span { display: flex; flex-wrap: wrap; gap: var(--s2); }
 
 button {
   font: inherit; font-weight: 550; font-size: var(--t-md);
@@ -266,11 +275,12 @@ select:hover { border-color: var(--mut); }
    and the card won at runtime while this block's `nowrap` ellipsis stayed live and truncated its
    wrapping consent text. The compact row is now opt-in. */
 
-.filters { display: flex; gap: var(--s2); margin-bottom: var(--s3); flex-wrap: wrap; }
+.filters { display: flex; gap: var(--s2); margin-bottom: var(--s3); flex-wrap: wrap; align-items: center; }
+.filters input { flex: 0 1 280px; min-width: 0; }
 
 .secret {
   background: var(--in); border: 1px solid var(--line); border-radius: var(--r);
-  padding: 5px 10px; display: inline-block;
+  padding: 5px 10px; display: inline-block; max-width: 100%; overflow-wrap: anywhere;
 }
 
 /* ---- Tables ---------------------------------------------------------------- */
@@ -284,17 +294,65 @@ th {
 td { padding: 7px var(--s2); border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); vertical-align: middle; }
 tbody tr:last-child td { border-bottom: none; }
 tbody tr { transition: background 120ms var(--ease-out); }
-tbody tr:hover { background: var(--in); }
+/* Only a row that opens answers the pointer, and on a light bed: `--in` takes a green pill under 4.5:1. */
+tbody tr.clickable:hover { background: var(--glass-2); }
 /* Only an actions column is right-aligned. Doing it to every last cell threw the values of
    two-column label/value tables against the far edge, a screen-width away from their labels. */
-td:last-child:has(button) { text-align: right; white-space: nowrap; }
+td:last-child:not([colspan]):has(button) { text-align: right; white-space: nowrap; }
 
 /* Label/value, not a data table: a fixed label column and values that start where the eye
    already is. */
 .kv td { text-align: left; }
 .kv td:first-child { width: 170px; color: var(--mut); }
-.kv td:last-child:has(button) { text-align: left; }
+.kv td:last-child:has(button) { text-align: left; white-space: normal; }
+select { max-width: 100%; }
 tr.clickable { cursor: pointer; }
+
+/* Words in a cell wrap at a separator (`brk` in main.ts marks them); only one longer than the whole
+   cell is split. */
+td, .svc-name, .tile-label, h3 code { overflow-wrap: break-word; min-width: 0; }
+.kv td:last-child { overflow-wrap: anywhere; }
+
+/* ---- Calls (Home and the Live log) ----
+   When, what, how it ended. No fixed widths but the first, so the other two share what is left. */
+.calls { table-layout: fixed; }
+.calls td { vertical-align: top; padding-block: 10px; }
+.calls th:first-child { width: 112px; }
+.calls th:last-child { width: 42%; }
+.call-open {
+  font-family: var(--f-mono); font-size: var(--t-md); font-weight: 550; color: var(--tx); text-align: left;
+  background: none; border: 0; border-radius: var(--r-xs, 6px); padding: 0; min-height: 24px; max-width: 100%;
+  overflow-wrap: break-word;
+}
+.call-open:hover { background: none; color: var(--ac-tx); }
+.calls .call-when { padding-top: 13px; }
+.call-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s1) var(--s2); min-height: 24px; margin-bottom: 2px; }
+.calls td:last-child:not([colspan]):has(button) { text-align: left; white-space: normal; }
+
+/* ---- Tables that have to fit any card ----
+   Side by side while there is room; under that every row becomes a block, its name on a line of
+   its own and the rest wrapping under it. Nothing scrolls sideways, so nothing is out of sight. */
+.fit td { vertical-align: top; }
+.fit td.tool-acts { vertical-align: middle; }
+.token-id { white-space: nowrap; }
+
+@container (max-width: 520px) {
+  .calls, .calls tbody, .fit, .fit tbody, .kv, .kv tbody { display: block; }
+  .calls thead, .fit thead { display: none; }
+  .calls tr, .fit tr { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s3); padding: 10px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+  .calls tr:last-child, .fit tr:last-child, .kv tr:last-child { border-bottom: 0; }
+  .calls td, .fit td { padding: 0; border: 0; width: auto; }
+  .calls tr { align-items: flex-start; }
+  .calls td:nth-child(2) { order: -1; flex: 1 1 0; }
+  .calls .call-when { padding-top: 3px; }
+  .calls td:last-child { flex: 1 1 100%; }
+  .fit td:first-child { flex: 1 1 100%; }
+  .fit td.tool-acts { margin-top: var(--s2); }
+  .kv tr { display: block; padding: var(--s2) 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+  .kv td { display: block; padding: 0; border: 0; }
+  .kv td:first-child, .modal-step .kv td:first-child { width: auto; margin-bottom: 2px; }
+  label[data-lab] { flex-basis: 100%; }
+}
 
 pre {
   background: var(--in); border: 1px solid var(--line); border-radius: var(--r);
@@ -317,6 +375,7 @@ pre {
    was really happening before — a 78px block of arguments was being shown 28px tall, well
    inside a cap that was never the binding constraint. */
 .payload {
+  margin-block: var(--s3) 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   overflow: visible;
@@ -356,10 +415,27 @@ pre {
 
 /* ---- Collapsible rows (services, clients) ----------------------------------- */
 
-.svc-head { user-select: none; margin-top: 0 !important; padding: 2px 0; }
+.svc-head { user-select: none; cursor: pointer; margin-top: 0; padding: 2px 0; flex-wrap: nowrap; align-items: flex-start; }
 .svc-head:hover code { color: var(--ac-tx); }
 .svc-head code { transition: color 160ms var(--ease-out); }
-.twist { color: var(--mut); width: 12px; flex: none; font-size: var(--t-micro); }
+/* Centred on the first line of the name beside it, however many lines that takes. */
+.svc-head > .dot { margin-top: 7px; }
+.svc-name { flex: 1 1 0; display: flex; flex-direction: column; font-weight: 550; line-height: 22px; }
+.svc-name .meta { font-weight: 400; line-height: 1.5; }
+.svc-facts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s1) var(--s2); max-width: 60%; min-height: 22px; }
+.svc-facts .meta { text-align: right; }
+.svc-head + div:not(.hidden) { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
+.twist {
+  flex: none; width: 20px; height: 20px; margin-top: 1px; color: var(--mut); fill: none; stroke: currentColor;
+  stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--d-fast) var(--ease-out);
+}
+[aria-expanded="true"] > .twist { transform: rotate(90deg); }
+@container main (max-width: 520px) {
+  .svc-head { flex-wrap: wrap; }
+  .svc-name { flex-basis: calc(100% - 60px); }
+  .svc-facts { flex: 1 1 100%; max-width: none; justify-content: flex-start; padding-left: 28px; }
+  .svc-facts .meta { text-align: left; }
+}
 
 /* ---- The board on Home ------------------------------------------------------------
    One chip in the middle, and everything that talks to it around the edge. Every tile is a
@@ -370,9 +446,9 @@ pre {
    permanently on screen is faint or still: a drift along the traces, and nothing else. A real
    call outranks both. */
 
-/* The board is measured geometry, so it must never be quietly cropped: if it does not fit, it
-   scrolls and you can see that it did not. */
-.card.board-card { padding: var(--s5) var(--s4) var(--s4); overflow-x: auto; }
+/* The rails take what the chip and the traces leave, and a name wraps inside its tile, so the board
+   fits any window without scrolling. */
+.card.board-card { padding: var(--s5) var(--s4); }
 .board {
   position: relative;
   display: grid;
@@ -380,7 +456,7 @@ pre {
   align-items: center;
   /* The traces need somewhere to run. Most of the width goes to the gaps rather than to the
      rails, because the routing between the chip and a tile is the part that says what this is. */
-  column-gap: clamp(44px, 7cqi, 132px);
+  column-gap: clamp(36px, 7cqi, 132px);
   row-gap: clamp(40px, 6cqi, 72px);
 }
 
@@ -405,46 +481,33 @@ pre {
   color: var(--mut); font-size: var(--t-micro); text-transform: uppercase; letter-spacing: .08em;
   font-weight: 600; margin-bottom: calc(var(--s1) * -1);
 }
-.rail.right .rail-head { text-align: right; }
 /* Clear of the traces below it: a heading the lines run through is a heading you read twice. */
 .rail-head { margin-bottom: var(--s2); }
 
 /* ---- Tiles ----
-   A slot holds the space; the button inside is absolutely positioned and grows past it on
-   hover. A rail of a dozen services stays a rail of a dozen small rectangles, and the one you
-   point at becomes readable without moving the other eleven — or the traces, which are
-   measured against the slots. */
+   As tall as its name needs. The traces are measured after layout, so they follow. */
 
 .tile-slot {
-  position: relative; height: 40px; min-width: 0;
+  position: relative; min-width: 0;
   animation: tile-in 320ms var(--ease-out) both; animation-delay: var(--d, 0ms);
 }
 .rail.left .tile-slot { animation-name: tile-in-left; }
 .rail.right .tile-slot { animation-name: tile-in-right; }
-/* Compact by default so a rail of a dozen still fits. */
-.rail.left .tile-slot, .rail.right .tile-slot { width: 150px; }
-.rail.bottom .tile-slot { width: 128px; flex: none; }
 
-/* Columns. Past six a rail splits, so twenty clients are three short columns rather than one
-   that runs off the card. The column nearest the chip is offset half a row, which is what gives
-   the far columns' traces a clear corridor between its tiles instead of a line through one. */
-.rail.left { align-items: flex-end; }
-.rail.right { align-items: flex-start; }
-.rail-col { display: flex; flex-direction: column; gap: var(--s2); }
+/* Columns. Past seven a rail splits when there is room for two. The column nearest the chip is
+   offset half a row, which gives the far column's traces a clear corridor between its tiles
+   instead of a line through one. */
+.rail-col { display: flex; flex-direction: column; gap: var(--s2); flex: 0 1 200px; min-width: 0; }
 .rail.left .rail-col:last-child, .rail.right .rail-col:first-child { margin-top: 24px; }
 .rail.left .rail-col:only-child, .rail.right .rail-col:only-child { margin-top: 0; }
 
 .tile {
-  position: absolute; top: 0; height: 40px; z-index: 1;
-  display: flex; align-items: center; gap: var(--s2); min-width: 0;
-  /* Solid, not glass: an expanded tile lies over its neighbours, and their labels must not
-     show through it. */
-  background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r);
-  padding: 0 var(--s3); font: inherit; color: var(--tx); text-align: left; cursor: pointer;
-  transition: border-color 180ms var(--ease-out), background 180ms var(--ease-out),
-              box-shadow 180ms var(--ease-out);
+  position: relative; z-index: 1; width: 100%; min-height: 40px;
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r-lg);
+  padding: var(--s1) 10px; font: inherit; color: var(--tx); text-align: left; cursor: pointer;
+  transition: border-color 180ms var(--ease-out), background 180ms var(--ease-out);
 }
-.rail.left .tile, .rail.right .tile, .rail.bottom .tile { left: 0; right: 0; }
 
 /* The icon carries the service's own light, in its corner. On the node itself rather than on
    the gateway: one service not answering is not the gateway being unwell. */
@@ -453,41 +516,15 @@ pre {
   position: absolute; right: -3px; bottom: -1px; width: 7px; height: 7px;
   box-shadow: 0 0 0 2px var(--panel);
 }
-.tile:hover .tile-dot, .tile:focus-visible .tile-dot { box-shadow: 0 0 0 2px var(--panel-2); }
+.tile:hover .tile-dot { box-shadow: 0 0 0 2px var(--panel-2); }
 .tile-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5;
                  stroke-linecap: round; stroke-linejoin: round; }
-.tile-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.tile-short, .tile-label {
-  font-family: var(--f-mono); font-size: var(--t-sm);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-/* Compact by default: the short name only. The full one and its detail are one hover away. */
-.tile-label, .tile-sub { display: none; }
-.tile-sub { color: var(--mut); font-size: var(--t-xs); white-space: nowrap; }
+.tile-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+.tile-label { font-size: var(--t-md); font-weight: 550; }
+.tile-sub { color: var(--mut); font-size: var(--t-xs); }
+.tile-sub.bad { color: var(--bad-tx); }
 
-/* Expanded. Out of flow already, so this costs the layout nothing. */
-/* `min-width: 100%` is load-bearing, not tidiness. A short label expands to less than its slot —
-   "Tokens · 2 live" is narrower than 128px — so the tile shrank out from under a cursor resting
-   near its edge, un-hovered, sprang back to slot width, and oscillated for as long as the
-   pointer stayed there. Expanded is never narrower than compact. */
-.tile:hover, .tile:focus-visible {
-  /* Capped by the room its rail actually has, measured in `drawBoard`, and by 320px so a wide
-     window does not turn one tile into a banner. Without the first, expanding at a narrow
-     window pushed the tile past the edge of the card and put a scrollbar under the board. */
-  z-index: 5; width: max-content; min-width: 100%; max-width: min(320px, var(--grow, 320px));
-  border-color: var(--mut); background: var(--panel-2);
-  box-shadow: var(--shadow-1);
-}
-/* Outward, always: a tile on the left grows further left, one on the right grows further
-   right. Anchoring each to its chip-facing edge meant an expanded tile grew *towards* the
-   gate, over its own trace and across the chip — which is the one direction it must not go,
-   because that is where everything it is connected to lives. */
-.rail.left .tile:hover,   .rail.left .tile:focus-visible   { right: 0; left: auto; }
-.rail.right .tile:hover,  .rail.right .tile:focus-visible  { left: 0; right: auto; }
-.rail.bottom .tile:hover, .rail.bottom .tile:focus-visible { left: 0; right: auto; }
-.tile:hover .tile-short, .tile:focus-visible .tile-short { display: none; }
-.tile:hover .tile-label, .tile:focus-visible .tile-label,
-.tile:hover .tile-sub, .tile:focus-visible .tile-sub { display: block; }
+.tile:hover { border-color: var(--mut); background: var(--panel-2); }
 .tile:hover .tile-icon, .tile:focus-visible .tile-icon { color: var(--ac); }
 .tile:active { transform: scale(.985); }
 .tile:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
@@ -530,7 +567,7 @@ pre {
 .chip-core {
   background: var(--panel-2);
   border: 1px solid color-mix(in srgb, var(--ac) 16%, var(--line));
-  border-radius: 7px; padding: var(--s5) var(--s5); text-align: center; min-width: 186px;
+  border-radius: 7px; padding: var(--s4) var(--s3) var(--s3); text-align: center; min-width: 180px;
 }
 .chip-name { font-weight: 650; white-space: nowrap; }
 .chip-name .dot { display: inline-block; margin-right: var(--s2); vertical-align: middle; }
@@ -540,19 +577,16 @@ pre {
 }
 .chip-core .pill { display: inline-block; margin-top: var(--s2); }
 
-/* The gateway's own parts, inside the gateway. Icon only: four labels is wider than the chip,
-   and it is the same four every time — you learn them once. */
+/* The gateway's own parts, inside the gateway, each with its word under it. */
 .chip-actions {
   display: flex; justify-content: center; gap: var(--s1);
   margin-top: var(--s3); padding-top: var(--s3);
   border-top: 1px solid color-mix(in srgb, var(--ac) 14%, var(--line));
-  /* Room for the name that appears on hover, always reserved, so nothing moves when it does. */
-  padding-bottom: 16px;
 }
 .chip-act {
   position: relative;
-  display: flex; align-items: center; justify-content: center;
-  width: var(--ctl-w-icon); height: var(--ctl-w-icon); padding: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  min-width: 40px; min-height: 40px; padding: 2px 3px;
   background: none; border: 1px solid transparent; border-radius: var(--r);
   color: var(--mut); cursor: pointer;
   transition: color 160ms var(--ease-out), background 160ms var(--ease-out),
@@ -569,14 +603,7 @@ pre {
 .chip-act:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
 .chip-act:active { transform: scale(.94); }
 
-/* Every name sits in the same slot under the row, so only the one being pointed at is visible
-   and the chip never changes size. */
-.chip-act-name {
-  position: absolute; top: calc(100% + 3px); left: 50%; transform: translateX(-50%);
-  display: none; white-space: nowrap;
-  font-size: var(--t-micro); font-weight: 600; letter-spacing: .03em; color: var(--ac-tx);
-}
-.chip-act:hover .chip-act-name, .chip-act:focus-visible .chip-act-name { display: block; }
+.chip-act-name { white-space: nowrap; font-size: var(--t-xs); font-weight: 550; line-height: 1.2; }
 
 /* A halo leaving the status dot, once every three seconds. The only ambient motion besides the
    drift, and it answers the only question a glance at this page is really asking: is it up. */
@@ -685,13 +712,18 @@ body.unwatched .chip .pill.hot::after { animation-play-state: paused; }
 @keyframes chip-in       { from { opacity: 0; transform: scale(.96); }        to { opacity: 1; transform: none; } }
 
 /* Measured against the content column, not the window: the sidebar takes its share first. */
-@container main (max-width: 600px) {
+@container main (max-width: 940px) {
+  .rail-cols { flex-direction: column; gap: var(--s2); }
+  .rail-col { flex: 0 0 auto; }
+  .rail.left .rail-col:last-child, .rail.right .rail-col:first-child { margin-top: 0; }
+}
+@container main (max-width: 520px) {
   /* Stacked, and the traces stop earning their space. */
   .board { grid-template-columns: minmax(0, 1fr); row-gap: var(--s4); }
   .rail.left, .rail.right, .chip { grid-column: 1; }
-  .rail.bottom { grid-row: auto; }
-  .board-wires { display: none; }
-  .rail.right .rail-head { text-align: left; }
+  .chip { justify-self: stretch; }
+  .board-wires, .chip::before { display: none; }
+  .rail-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
 }
 
 /* ---- Reduced motion ----------------------------------------------------------
@@ -741,23 +773,17 @@ body.unwatched .chip .pill.hot::after { animation-play-state: paused; }
    the same red that means "deny" — so a reader does not learn a second colour language. */
 
 .sev {
-  font-family: var(--f-mono);
-  font-size: var(--t-micro);
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  padding: 1px 6px;
-  border-radius: var(--r-full);
-  border: 1px solid;
-  white-space: nowrap;
+  border-radius: var(--r-full); padding: 2px 8px; font-size: var(--t-xs); font-weight: 550;
+  border: 1px solid; white-space: nowrap; display: inline-block;
 }
 .sev-note   { color: var(--mut); border-color: var(--line-strong); }
 .sev-warn   { color: var(--ac-tx); border-color: color-mix(in srgb, var(--ac) 45%, transparent); }
 .sev-danger { color: var(--bad-tx); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
 
 .findings td { vertical-align: top; padding: var(--s2) var(--s2) var(--s2) 0; }
-.findings td:first-child { width: 62px; }
+.findings td:first-child { width: 84px; }
 .findings td:nth-child(2) { width: 62px; white-space: nowrap; }
-.findings code { word-break: break-all; }
+.findings code { overflow-wrap: anywhere; }
 
 /* The body is read, not edited, so it scrolls in its own box rather than stretching the card.
    Long lines scroll sideways instead of wrapping: a wrapped line number no longer matches the
@@ -867,7 +893,7 @@ body.unwatched .chip .pill.hot::after { animation-play-state: paused; }
 .grant-tools .check.sub:has(input:checked) { border-color: color-mix(in srgb, var(--ac) 35%, transparent); }
 
 .check .grow { display: flex; flex-direction: column; gap: var(--s0); min-width: 0; }
-.check .grow code { word-break: break-all; }
+.check .grow code { overflow-wrap: anywhere; }
 
 /* The idle drift used to live here as `@keyframes drift`, a `translateX` from an earlier design
    where the ambient motion was a single dot sliding along each wire. It was replaced by the
@@ -892,7 +918,7 @@ body.unwatched .chip .pill.hot::after { animation-play-state: paused; }
   display: flex; align-items: center; justify-content: center;
   border-radius: var(--r-lg);   /* the check row's radius beside it, not a capsule */
 }
-.grant-head .grant-twist .twist { width: auto; font-size: var(--t-xs); }
+.grant-head .grant-twist .twist { margin: 0; }
 
 /* Bigger than the default box, and with room around it: this one grants a dozen tools at
    once. */
@@ -969,7 +995,7 @@ body.unwatched .chip .pill.hot::after { animation-play-state: paused; }
    given it. The footer inside it is the real one, and it stays put while the body scrolls. */
 .modal-step {
   display: flex; flex-direction: column; min-height: 0;
-  overflow-y: auto; margin: var(--s1) 0; padding-right: var(--s2);
+  overflow-y: auto; margin: var(--s1) 0; padding-right: var(--s2); container: step / inline-size;
 }
 .modal-step .modal-foot { position: sticky; bottom: 0; background: var(--panel); }
 /* A program needs room, but not the whole window: the rest of the step still has to be
@@ -1041,6 +1067,6 @@ body.unwatched .chip .pill.hot::after { animation-play-state: paused; }
    A desktop window, but a touch screen is still a touch screen: 44px targets there. */
 @media (pointer: coarse) {
   button, input:not(:where([type="checkbox"], [type="radio"])), select { min-height: 44px; }
-  .chip-act { width: 44px; height: 44px; }
+  .chip-act { min-width: 44px; min-height: 44px; }
   .check, .modal-choice { min-height: 44px; }
 }

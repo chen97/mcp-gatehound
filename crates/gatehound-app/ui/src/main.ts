@@ -243,6 +243,21 @@ const esc = (s: unknown): string =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string,
   );
 
+/// A name or an address, escaped, with places it may break onto a second line.
+///
+/// `claude-desktop-on-the-mac-mini` is one word to the browser, so in a narrow column it is either
+/// cut off or split in the middle of "desktop". A `<wbr>` after each separator lets it wrap where a
+/// person would, and copying the text still gives the name exactly.
+const brk = (s: unknown): string =>
+  String(s ?? "")
+    .split(/(?<=[-_/.:@])(?=[^-_/.:@])/)
+    .map(esc)
+    .join("<wbr>");
+
+/// The arrow on a row that opens. Drawn rather than typed: the `▸` it replaces came out 10px high.
+/// The stylesheet turns it from the row's own `aria-expanded`, so it can never disagree with it.
+const TWIST = `<svg class="twist" viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 4.5l5.5 5.5-5.5 5.5"/></svg>`;
+
 /// The colour a logged decision or status earns, as one of the three meanings the stylesheet
 /// knows: `ok` ran, `waiting` needs a person, `bad` did not happen. Anything unrecognised gets
 /// no colour rather than a guessed one — a grey pill is honest, a wrong-coloured one is not.
@@ -278,25 +293,104 @@ const PILL_MEANING: Record<string, "ok" | "bad" | "waiting"> = {
   pending: "waiting",
 };
 
-/// A pill carrying the colour its own text has earned.
+/// What each stored code means, in the words a reader would use. The codes are the core's, and
+/// they stay what is logged, filtered on and copied as JSON; nobody should have to learn them.
+const SAYS: Record<string, string> = {
+  allow: "Allowed",
+  deny: "Refused by a rule",
+  ask: "Waiting for you",
+  "ask→allowed": "Allowed by you",
+  "ask→denied": "Refused by you",
+  "read-only": "Ran at once",
+  timeout: "No answer in time",
+  shutdown: "Gateway stopped first",
+  unauthorized: "Not let in",
+  protocol: "Not understood",
+  unknown_tool: "No such tool",
+  ok: "Done",
+  error: "Failed",
+  pending: "Waiting for you",
+};
+
+/// A pill carrying the colour its own value has earned, and the words for it.
 ///
-/// `label` defaults to the value, because for every decision and status in this app the thing
-/// worth showing *is* the value. Pass it only where the row says something else — "replayed".
+/// `label` is for the places where the same code answers a different question: a rule that says
+/// `ask` is not waiting for anything.
 function pill(value: string | null | undefined, label?: string): string {
-  const text = label ?? value ?? "—";
+  const text = label ?? (value ? (SAYS[value] ?? value) : "—");
   const meaning = value ? PILL_MEANING[value] : undefined;
   return `<span class="pill${meaning ? ` ${meaning}` : ""}">${esc(text)}</span>`;
 }
 
-/// The mark on a call the operator fired from the Debug tab.
-///
-/// Grey on purpose. It is not a status, and colour carries exactly three meanings here; what it
-/// has to do is stop a call fired by hand being read as one an agent made — which, logged under
-/// the owner's identity, it would otherwise look exactly like.
-function firedByHand(r: { origin: string | null }): string {
+/// Who made a call. One fired from the Debug tab says so in words: logged under the owner's
+/// identity, it would otherwise read as a call an agent made.
+function callerHtml(r: { identity: string | null; origin: string | null }): string {
   return r.origin === "debug"
-    ? ` <span class="pill" title="You fired this from the Debug tab. No client made it.">debug</span>`
-    : "";
+    ? `<span class="by-hand">You, from Debug</span>`
+    : brk(r.identity ?? "Unknown caller");
+}
+
+/// Where a call went, for the end of a sentence. A proxy names the service, and everything else
+/// ran here.
+function wentTo(r: { action_type: string | null; upstream: string | null }): string {
+  if (r.upstream) return brk(r.upstream);
+  if (r.action_type === "exec") return "a command on this machine";
+  if (r.action_type === "script") return "a script on this machine";
+  return "";
+}
+
+/// "42 ms", "8.1 s", "2 min".
+function took(ms: number | null): string {
+  if (ms == null) return "";
+  if (ms < 1000) return `${ms} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1).replace(/\.0$/, "")} s`;
+  return `${Math.round(ms / 60_000)} min`;
+}
+
+/// How a logged call ended: one pill that says it, then the detail under it.
+///
+/// Two pills side by side, the decision and the status, made the reader work out the sentence:
+/// `ask→denied` `error` is one thing, "you refused it". A decision that stopped the call *is* the
+/// outcome, so it takes the pill; one that let the call through is a detail of what came next.
+function outcomeHtml(r: RequestLog, again: boolean): string {
+  const stopped = r.decision != null && PILL_MEANING[r.decision] === "bad";
+  const main = stopped ? r.decision : r.status;
+  const notes = [
+    r.replayed ? "Earlier result, sent again" : "",
+    r.decision === "ask→allowed" ? SAYS[r.decision] : "",
+    // How long a refusal took says nothing; how long a held call waited does.
+    !stopped ? took(r.duration_ms) : r.decision === "timeout" ? `after ${took(r.duration_ms)}` : "",
+  ].filter(Boolean);
+  return `<div class="call-head">${pill(main)}${
+    again && canRunAgain(r)
+      ? `<button class="ghost rq-again" data-id="${r.id}">Run again…</button>`
+      : ""
+  }</div>${notes.length ? `<div class="meta">${notes.map(esc).join(" · ")}</div>` : ""}${
+    r.error && !stopped ? `<div class="meta call-error">${brk(r.error)}</div>` : ""
+  }`;
+}
+
+/// Logged calls, newest first: the same table on Home and in the Live log.
+///
+/// Three questions, three columns: when, what was called and by whom, and how it ended. The nine
+/// columns the log had were 299px wider than its card at the window's usual size, and the ones
+/// that ran off the edge were the outcome. The rest of the record is in the dialog a row opens.
+///
+/// The name is a button, so the keyboard can open a row too; the row stays one big target.
+function callsHtml(rows: RequestLog[], again: boolean): string {
+  return `<table class="calls">
+    <thead><tr><th>When</th><th>Call</th><th>What happened</th></tr></thead>
+    <tbody>${rows
+      .map((r) => {
+        const to = wentTo(r);
+        return `<tr class="clickable" data-id="${r.id}"${r.origin === "debug" ? " data-by-hand" : ""}>
+          <td class="meta call-when">${ago(r.ts)}</td>
+          <td><button class="call-open">${brk(r.tool ?? r.method ?? "Unknown call")}</button>
+            <div class="meta">${callerHtml(r)}${to ? ` → ${to}` : ""}</div></td>
+          <td>${outcomeHtml(r, again)}</td>
+        </tr>`;
+      })
+      .join("")}</tbody></table>`;
 }
 
 /// Whether a logged call can be fired again: a tool call that did not succeed.
@@ -329,9 +423,25 @@ function when(ts: string | null): string {
   if (Number.isNaN(d.getTime())) return ts;
   const secs = (Date.now() - d.getTime()) / 1000;
   if (secs < 60) return "just now";
-  if (secs < 3600) return `${Math.round(secs / 60)}m ago`;
-  if (secs < 86400) return `${Math.round(secs / 3600)}h ago`;
-  return d.toLocaleString();
+  if (secs < 3570) return `${Math.max(1, Math.round(secs / 60))} min ago`;
+  if (secs < 84600) return `${plural(Math.max(1, Math.round(secs / 3600)), "hour", "hours")} ago`;
+  return moment(d, false);
+}
+
+/// "22 Dec, 10:28", with the year when it isn't this one, and seconds where a record needs them.
+function moment(d: Date, seconds: boolean): string {
+  const year = d.getFullYear() === new Date().getFullYear() ? {} : ({ year: "numeric" } as const);
+  const day = d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...year });
+  const time = d.toLocaleTimeString("en-GB", {
+    hour: "2-digit", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}),
+  });
+  return `${day}, ${time}`;
+}
+
+/// The instant a call was logged, exactly, for the dialog that shows the whole record.
+function exactly(ts: string): string {
+  const d = new Date(ts);
+  return Number.isNaN(d.getTime()) ? ts : moment(d, true);
 }
 
 function pretty(json: string | null): string {
@@ -356,18 +466,23 @@ function plural(n: number, one: string, many: string): string {
 
 async function renderHeader(): Promise<Snapshot> {
   const s = await invoke<Snapshot>("snapshot");
-  const down = s.upstreams.filter((u) => !u.healthy).length;
-  $("#dot").className = `dot ${s.colour}`;
-  $("#subtitle").textContent =
-    // "downstream", not "upstream" — these are the things the gateway calls out to, which is
-    // what every other screen calls them. The count of the ones not answering rather than a
-    // bare "one of them": with six of them, which is the useful half of the sentence.
-    //
-    // Tools are counted on their own rather than as "N downstreams with M tools": a downstream
-    // is a script or a local command as readily as a service now, and only a service has a
-    // health probe, so that phrasing put every tool behind a number that counted two of them.
-    `${s.listen_addr} · ${s.auth} · ${plural(s.tools.length, "tool", "tools")}` +
-    (down > 0 ? ` · ${plural(down, "downstream is", "downstreams are")} not answering` : "");
+  const down = s.upstreams.filter((u) => !u.healthy);
+  // Not green while the sentence beside it says something is wrong. A paused gateway keeps its
+  // own colour: that is the operator's doing, and it outranks a service that is away.
+  $("#dot").className = `dot ${s.colour === "ok" && down.length > 0 ? "degraded" : s.colour}`;
+  // Tools are counted on their own rather than as "N downstreams with M tools": a downstream
+  // is a script or a local command as readily as a service, and only a service has a health
+  // probe, so that phrasing put every tool behind a number that counted two of them.
+  const access = s.auth.includes("access") ? "Cloudflare Access and a token" : "a token";
+  const parts = [
+    `${s.running ? "Running" : "Paused"} on ${s.listen_addr}`,
+    `callers need ${access}`,
+    plural(s.tools.length, "tool", "tools"),
+  ];
+  // Named when it is one, because the name is the useful half of the sentence.
+  if (down.length === 1) parts.push(`${down[0].name} is not answering`);
+  else if (down.length > 1) parts.push(`${down.length} services are not answering`);
+  $("#subtitle").textContent = parts.join(" · ");
   const badge = $("#badge");
   badge.textContent = String(s.pending);
   badge.className = s.pending > 0 ? "badge hot" : "badge";
@@ -437,20 +552,7 @@ function recentHtml(rows: RequestLog[]): string {
   }
   return `<div class="card">
     <h3>Recent calls</h3>
-    <table><tbody>${rows
-      .slice(0, 6)
-      .map(
-        (r) => `<tr class="clickable" data-id="${r.id}">
-          <td class="meta">${ago(r.ts)}</td>
-          <td><code>${esc(r.identity ?? "—")}</code>${firedByHand(r)}</td>
-          <td><code>${esc(r.tool ?? r.method ?? "")}</code></td>
-          <td>${pill(r.decision)}</td>
-          <td>${r.replayed ? pill(null, "replayed") : pill(r.status)}</td>
-          <td class="meta">${r.duration_ms != null ? `${r.duration_ms}ms` : ""}</td>
-        </tr>`,
-      )
-      .join("")}</tbody></table>
-    <div class="meta">Open a row for what was sent and what came back.</div>
+    ${callsHtml(rows.slice(0, 6), false)}
   </div>`;
 }
 
@@ -495,13 +597,12 @@ function flowHtml(snap: Snapshot, clients: Client[], access: Access): string {
         .map((c, i) => {
           const allowed = c.rules.filter((r) => r.decision === "allow");
           const what = allowed.some((r) => r.tool === "*")
-            ? "every tool"
+            ? "Every tool"
             : `${allowed.length} tool${allowed.length === 1 ? "" : "s"}`;
           return tile({
             icon: c.identity === access.owner ? "key" : "client",
             label: c.identity,
-            short: c.identity,
-            sub: c.identity === access.owner ? "super token" : what,
+            sub: c.identity === access.owner ? "Super token" : what,
             goto: "upstream",
             focus: `client:${c.identity}`,
             attr: `data-caller="${esc(c.identity)}"`,
@@ -516,9 +617,10 @@ function flowHtml(snap: Snapshot, clients: Client[], access: Access): string {
           const n = snap.tools.filter((t) => t.upstream === u.name).length;
           return tile({
             icon: u.kind.toLowerCase().includes("mcp") ? "mcp" : "api",
-            label: u.target,
-            short: shortLabel(u.target),
-            sub: `${u.healthy ? u.kind : "not answering"} · ${n} tool${n === 1 ? "" : "s"}`,
+            // Its short name, the one every other screen and the log use. The address is on
+            // Downstream, one press away, where there is room for all of it.
+            label: u.name,
+            sub: u.healthy ? plural(n, "tool", "tools") : "Not answering",
             dot: u.healthy ? "ok" : "bad",
             goto: "actions",
             focus: `service:${u.name}`,
@@ -532,14 +634,13 @@ function flowHtml(snap: Snapshot, clients: Client[], access: Access): string {
   // to, they are parts of it. Drawing them as four more nodes with four more traces said the
   // gateway called out to its own live log.
   //
-  // Icon only, because four labelled buttons is wider than the chip and the icons are the same
-  // four every time — you learn them once. The name appears under the row on hover, in a slot
-  // that is always there, so nothing moves when it does.
+  // Each carries its word. It used to appear only under the pointer, which left four pictures to
+  // guess at, and nothing at all to somebody using the keyboard's eye rather than the mouse.
   const inside = [
     { icon: "token", label: "Tokens", goto: "upstream", focus: "tokens" },
-    { icon: "script", label: "What it calls", goto: "actions", focus: "downstream" },
+    { icon: "script", label: "Tools", goto: "actions", focus: "downstream" },
     { icon: "globe", label: "Reach", goto: "network" },
-    { icon: "log", label: "Live log", goto: "log" },
+    { icon: "log", label: "Log", goto: "log" },
   ]
     .map(
       (a) => `<button class="chip-act" data-goto="${esc(a.goto)}"
@@ -557,7 +658,7 @@ function flowHtml(snap: Snapshot, clients: Client[], access: Access): string {
     <div class="board${snap.running ? "" : " paused"}">
       <svg class="board-wires" aria-hidden="true"></svg>
       <div class="rail left">
-        <div class="rail-head">Upstream clients</div>
+        <div class="rail-head">Upstream</div>
         <div class="rail-cols">${columns(left)}</div>
       </div>
       <div class="chip" id="flow-hub" style="--d:${gateAt}ms">
@@ -573,7 +674,7 @@ function flowHtml(snap: Snapshot, clients: Client[], access: Access): string {
         </div>
       </div>
       <div class="rail right">
-        <div class="rail-head">Downstream tools</div>
+        <div class="rail-head">Downstream</div>
         <div class="rail-cols">${columns(right)}</div>
       </div>
     </div>
@@ -595,16 +696,13 @@ function columns(tiles: string[]): string {
   return out.join("");
 }
 
-/// One tile on the board.
+/// One tile on the board: the name, and one line about it.
 ///
-/// A fixed-size slot holds the space; the button inside it is absolutely positioned and grows
-/// past the slot on hover. That is the whole trick: a rail of twelve services stays a rail of
-/// twelve small rectangles, and the one you point at becomes readable without moving the other
-/// eleven — or the traces, which are measured against the slots and so never see the change.
+/// All of the name. It used to be cut to one line with the rest behind a hover, so two services
+/// at one address, or two clients called claude-something, looked the same until pointed at.
 function tile(o: {
   icon: string;
   label: string;
-  short: string;
   sub: string;
   goto: string;
   /// Its own health, when it has one. A service that is not answering says so on itself — the
@@ -618,14 +716,13 @@ function tile(o: {
 }): string {
   return `<div class="tile-slot" ${o.attr ?? ""} style="--d:${o.delay}ms">
     <button class="tile" data-goto="${esc(o.goto)}" ${o.focus ? `data-focus="${esc(o.focus)}"` : ""}
-      aria-label="${esc(o.label)} — open ${esc(TAB_NAMES[o.goto] ?? o.goto)}">
+      aria-label="${esc(o.label)}, ${esc(o.sub)}. Open in ${esc(TAB_NAMES[o.goto] ?? o.goto)}">
       <span class="tile-icon">${ICONS[o.icon] ?? ""}${
         o.dot ? `<span class="dot ${o.dot} tile-dot"></span>` : ""
       }</span>
       <span class="tile-text">
-        <span class="tile-short">${esc(o.short)}</span>
-        <span class="tile-label">${esc(o.label)}</span>
-        <span class="tile-sub">${esc(o.sub)}</span>
+        <span class="tile-label">${brk(o.label)}</span>
+        <span class="tile-sub${o.dot === "bad" ? " bad" : ""}">${esc(o.sub)}</span>
       </span>
     </button>
   </div>`;
@@ -636,25 +733,11 @@ function emptyTile(label: string, sub: string, goto: string): string {
     <button class="tile empty-tile" data-goto="${esc(goto)}">
       <span class="tile-icon">${ICONS.plus}</span>
       <span class="tile-text">
-        <span class="tile-short">${esc(label)}</span>
         <span class="tile-label">${esc(label)}</span>
         <span class="tile-sub">${esc(sub)}</span>
       </span>
     </button>
   </div>`;
-}
-
-/// What a tile says when it is not being pointed at.
-///
-/// A full URL in a 150px box is a row of ellipses that distinguishes nothing. The host and port
-/// are what actually tell two downstreams apart, and the rest is one hover away.
-function shortLabel(v: string): string {
-  try {
-    const u = new URL(v);
-    return u.port ? `${u.hostname}:${u.port}` : u.hostname;
-  } catch {
-    return v;
-  }
 }
 
 const TAB_NAMES: Record<string, string> = {
@@ -921,16 +1004,6 @@ function drawBoard(): void {
     const slots = Array.from(board.querySelectorAll<HTMLElement>(`.rail.${side} .tile-slot`));
     const busX = side === "left" ? chipBox.l - BREAKOUT : chipBox.r + BREAKOUT;
 
-    // How far a tile on this side may grow when it expands. A fixed width is wrong at every
-    // window size but one: at a narrow one it runs past the edge of the card, which is what put
-    // a scrollbar under the board. The room between the rail and the board's edge is the real
-    // limit, and only a measurement knows it.
-    const rail = board.querySelector<HTMLElement>(`.rail.${side}`);
-    if (rail && slots.length) {
-      const first = rel(slots[0].getBoundingClientRect());
-      const room = side === "left" ? first.r : b.width - first.l;
-      rail.style.setProperty("--grow", `${Math.max(first.r - first.l, Math.floor(room))}px`);
-    }
     const pins = assignPins(
       slots.map((el) => rel(el.getBoundingClientRect()).cy),
       chipBox.t + 12,
@@ -1189,7 +1262,7 @@ async function renderHome(snap: Snapshot): Promise<void> {
   // on its own and the diagram stays where it is.
   paint(
     $("#home"),
-    `<div id="home-flow"></div><div id="approvals"></div><div id="home-recent"></div>`,
+    `<div id="approvals"></div><div id="home-flow"></div><div id="no-approvals"></div><div id="home-recent"></div>`,
   );
   if (paint($("#home-flow"), flowHtml(snap, clientsOf(rules, access), access))) {
     wireBoard();
@@ -1197,28 +1270,23 @@ async function renderHome(snap: Snapshot): Promise<void> {
     requestAnimationFrame(drawBoard);
     watchBoard();
   }
-  // Under the flow: the diagram is what the screen is, and an approval is something that
-  // happened within it. It lived on Upstream, one tab away from the page people actually leave
-  // open, which is the wrong place for the one thing with a clock running on it — but the
-  // waiting badge on the gate is what draws the eye down here, so it belongs after the picture
-  // that points at it, not in front of it.
-  if (paint($("#approvals"), approvalsHtml(pending))) wireApprovals();
+  // Above the picture while something waits. It is the one thing here with a clock running on it
+  // and the reason to open this window; under the picture, the buttons that answer it were below
+  // the fold at the window's usual size and a screen away at its smallest. With nothing waiting,
+  // the line that says so goes under the picture, where it takes no attention.
+  if (paint($("#approvals"), pending.map(approvalCard).join(""))) wireApprovals();
+  paint($("#no-approvals"), pending.length ? "" : NOTHING_WAITING);
   if (paint($("#home-recent"), recentHtml(recent))) wireRecent();
 }
 
 // ---- Approvals -------------------------------------------------------------
 
-function approvalsHtml(rows: Pending[]): string {
-  if (rows.length === 0) {
-    // Two of the three parts, and the third deliberately absent: approvals arrive on their own,
-    // so there is genuinely no action that fills this. A button here would have to invent one.
-    return `<div class="empty">
-              <h4>Nothing waiting.</h4>
-              <p>A call from an identity with no rule is held here until you decide.</p>
-            </div>`;
-  }
-  return rows.map(approvalCard).join("");
-}
+/// Two of an empty state's three parts, and the third deliberately absent: approvals arrive on
+/// their own, so there is no action that fills this. A button here would have to invent one.
+const NOTHING_WAITING = `<div class="empty">
+    <h4>Nothing is waiting for you.</h4>
+    <p>A call from a client with no rule for that tool is held here until you decide.</p>
+  </div>`;
 
 /// One held call.
 ///
@@ -1232,21 +1300,24 @@ function approvalCard(p: Pending): string {
       <div class="card approval" data-id="${esc(p.id)}">
         <h3>${
           byHand
-            ? `You fired <code>${esc(p.tool)}</code> from Debug${firedByHand(p)}`
-            : `<code>${esc(p.identity)}</code> wants to run <code>${esc(p.tool)}</code>`
+            ? `You fired <code>${brk(p.tool)}</code> from Debug`
+            : `<code>${brk(p.identity)}</code> wants to run <code>${brk(p.tool)}</code>`
         }</h3>
-        <div class="meta">Waiting since ${ago(p.ts)}${
+        <div class="meta">Asked ${ago(p.ts)}${
           byHand
             ? ". This tool is not marked read-only, so it waits for a fresh answer every time it is fired by hand. Your answer covers this call only."
             : ""
         }</div>
-        <pre>${esc(pretty(p.args_preview))}</pre>
-        <div class="row">
-          <button class="primary" data-act="allow_once">Allow once</button>
-          ${byHand ? "" : `<button data-act="allow_always">Always allow this</button>`}
-          <span style="flex:1"></span>
-          <button class="ghost" data-act="reject">Reject</button>
-          ${byHand ? "" : `<button class="danger" data-act="reject_always">Never allow this</button>`}
+        ${
+          // Wrapped, never scrolled sideways: this is what the reader is saying yes to, and the
+          // end of a long path is the part that says which file.
+          payloadHtml(pretty(p.args_preview))
+        }
+        <div class="row answers">
+          <span><button class="primary" data-act="allow_once">Allow once</button>
+          ${byHand ? "" : `<button data-act="allow_always">Always allow this</button>`}</span>
+          <span><button class="ghost" data-act="reject">Reject</button>
+          ${byHand ? "" : `<button class="danger" data-act="reject_always">Never allow this</button>`}</span>
         </div>
       </div>`;
 }
@@ -1310,11 +1381,11 @@ async function renderLog(): Promise<void> {
   const html = `
     <div class="card">
     <div class="filters">
-      <input id="logq" placeholder="filter by identity, tool or method" style="min-width:280px" value="${esc(logFilter)}">
-      <select id="logstatus">
-        <option value=""${statusFilter === "" ? " selected" : ""}>any status</option>
-        <option value="ok"${statusFilter === "ok" ? " selected" : ""}>ok</option>
-        <option value="error"${statusFilter === "error" ? " selected" : ""}>error</option>
+      <input id="logq" aria-label="Filter the log" placeholder="Client, tool or method" value="${esc(logFilter)}">
+      <select id="logstatus" aria-label="Which results">
+        <option value=""${statusFilter === "" ? " selected" : ""}>Every result</option>
+        <option value="ok"${statusFilter === "ok" ? " selected" : ""}>Done</option>
+        <option value="error"${statusFilter === "error" ? " selected" : ""}>Failed or refused</option>
       </select>
       <span class="meta">${filtered.length} of ${rows.length}</span>
     </div>
@@ -1335,32 +1406,7 @@ async function renderLog(): Promise<void> {
                <p>${rows.length} request${rows.length === 1 ? " is" : "s are"} logged, but none match what you have narrowed to.</p>
                <div class="row"><button class="primary" id="logclear">Clear filters</button></div>
              </div>`
-        : `<table>
-             <thead><tr>
-               <th>When</th><th>Identity</th><th>Method</th><th>Tool</th>
-               <th>Decision</th><th>Action</th><th>Status</th><th>Took</th><th></th>
-             </tr></thead>
-             <tbody>${filtered
-               .map(
-                 (r) => `<tr class="clickable" data-id="${r.id}">
-                   <td>${ago(r.ts)}</td>
-                   <td>${esc(r.identity ?? "—")}${firedByHand(r)}</td>
-                   <td>${esc(r.method ?? "")}</td>
-                   <td>${esc(r.tool ?? "")}</td>
-                   <td>${pill(r.decision)}</td>
-                   <td>${esc(r.action_type ?? "")}${r.upstream ? ` → ${esc(r.upstream)}` : ""}</td>
-                   <td>${pill(r.status)}${r.replayed ? ` ${pill(null, "replayed")}` : ""}</td>
-                   <td>${r.duration_ms ?? ""}</td>
-                   <td>${
-                     canRunAgain(r)
-                       ? `<button class="ghost rq-again" data-id="${r.id}">Run again</button>`
-                       : ""
-                   }</td>
-                 </tr>`,
-               )
-               .join("")}</tbody>
-           </table>
-           <div class="meta">Open a row to see its arguments and response.</div>`
+        : callsHtml(filtered, true)
     }</div>`;
   if (!paint($("#log"), html)) return;
 
@@ -1422,7 +1468,7 @@ async function showRequest(id: number): Promise<void> {
   await stepModal(
     `Request #${r.id}`,
     "xl",
-    () => `<div class="meta">${esc(r.ts)} · ${esc(r.identity ?? "—")}${
+    () => `<div class="meta">${esc(exactly(r.ts))} · ${esc(r.identity ?? "Unknown caller")}${
       r.client_name ? ` · ${esc(r.client_name)}` : ""
     }${
       // Which token, not just which identity: one identity can hold several, and after one is
@@ -1435,8 +1481,7 @@ async function showRequest(id: number): Promise<void> {
         ${r.tool ? `<tr><td class="meta">Tool</td><td><code>${esc(r.tool)}</code></td></tr>` : ""}
         ${
           r.origin === "debug"
-            ? `<tr><td class="meta">Fired by</td><td>${firedByHand(r)}
-                 <span class="meta">you, from the Debug tab — not a client</span>${
+            ? `<tr><td class="meta">Fired by</td><td>You, from the Debug tab. No client made this call.${
                    r.replay_of != null
                      ? ` <button id="rq-orig" class="ghost">Fired again from #${r.replay_of}</button>`
                      : ""
@@ -1444,15 +1489,13 @@ async function showRequest(id: number): Promise<void> {
             : ""
         }
         <tr><td class="meta">Decision</td><td>${pill(r.decision)}</td></tr>
-        <tr><td class="meta">Went to</td><td>${esc(r.action_type ?? "—")}${
-          r.upstream ? ` → <code>${esc(r.upstream)}</code>` : ""
-        }</td></tr>
+        <tr><td class="meta">Went to</td><td>${wentTo(r) || "Nowhere. It was answered by the gateway itself."}</td></tr>
         <tr><td class="meta">Outcome</td><td>
           ${pill(r.status)}${
             r.replayed
-              ? ` ${pill(null, "replayed")} <span class="meta">the first result, returned again</span>`
+              ? ` <span class="meta">the first result, sent again</span>`
               : ""
-          }${r.duration_ms != null ? ` <span class="meta">in ${r.duration_ms}ms</span>` : ""}
+          }${r.duration_ms != null ? ` <span class="meta">in ${took(r.duration_ms)}</span>` : ""}
         </td></tr>
       </tbody></table>
 
@@ -1620,8 +1663,8 @@ function debugFormHtml(snap: Snapshot, tools: ToolInfo[], held: boolean): string
           !t
             ? `<span class="meta">This tool is not on this gateway any more, so the call will fail.</span>`
             : t.read_only
-              ? `<span class="pill">read-only</span> <span class="meta">Runs at once.</span>`
-              : `<span class="pill">writes</span> <span class="meta">Waits in Approvals every time, whatever the rules say. If it only reads, mark it <code>read_only = true</code> in the config file.</span>`
+              ? `<span class="pill">Only reads</span> <span class="meta">Runs at once.</span>`
+              : `<span class="pill">Can change things</span> <span class="meta">Waits in Approvals every time, whatever the rules say. If it only reads, mark it <code>read_only = true</code> in the config file.</span>`
         }</td>
       </tr>
     </tbody></table>
@@ -1659,7 +1702,7 @@ function debugResultHtml(): string {
       <tr><td class="meta">Decision</td><td>${pill(f.decision)}</td></tr>
       <tr><td class="meta">Outcome</td><td>${pill(f.ok ? "ok" : "error")}${
         f.code ? ` <code>${esc(f.code)}</code>` : ""
-      } <span class="meta">in ${f.duration_ms}ms</span></td></tr>
+      } <span class="meta">in ${took(f.duration_ms)}</span></td></tr>
       <tr><td class="meta">Logged as</td><td>${
         f.log_id != null
           ? `<button id="dbg-open" class="ghost" data-id="${f.log_id}">Request #${f.log_id}</button>`
@@ -1872,6 +1915,8 @@ function scriptKey(name: string): string {
 interface DownstreamRow {
   key: string;
   title: string;
+  /// Where it is, for a service. A script and a command are here.
+  address?: string;
   sub: string;
   tools: ToolInfo[];
   /// Set only for an upstream, which is the only kind with a health probe.
@@ -1898,8 +1943,11 @@ function downstreamHtml(snap: Snapshot, configFile: string, scripts: ScriptView[
 
   const rows: DownstreamRow[] = snap.upstreams.map((u) => ({
     key: u.name,
-    title: u.target,
-    sub: `${u.kind} · stored as ${u.name}`,
+    // The short name first: it is what the log, the picture and the config file all say. The
+    // address goes under it, where it has the row's whole width and can be read to its end.
+    title: u.name,
+    address: u.target,
+    sub: u.kind,
     tools: take(u.name),
     healthy: u.healthy,
   }));
@@ -1911,14 +1959,14 @@ function downstreamHtml(snap: Snapshot, configFile: string, scripts: ScriptView[
       title: sc.name,
       // `origin` already reads as a phrase — "written here", "from pack 'x'" — so it is not
       // dressed up any further here.
-      sub: `script · ${sc.origin}`,
+      sub: `Script, ${sc.origin}`,
       tools: take(scriptKey(sc.name)),
       script: sc,
       pills:
         `<span class="pill">${esc(sc.interpreter)}</span>` +
-        (sc.sandboxed ? `<span class="pill ok">sandboxed</span>` : "") +
+        (sc.sandboxed ? `<span class="pill ok">Sandboxed</span>` : "") +
         (worst ? `<span class="sev sev-${worst}">${SEVERITY_LABEL[worst]}</span>` : "") +
-        (sc.problem ? `<span class="sev sev-danger">changed on disk</span>` : ""),
+        (sc.problem ? `<span class="sev sev-danger">Changed on disk</span>` : ""),
     });
   }
 
@@ -1928,7 +1976,7 @@ function downstreamHtml(snap: Snapshot, configFile: string, scripts: ScriptView[
     rows.push({
       key: LOCAL_KEY,
       title: "Local commands",
-      sub: "run on this machine, argv only",
+      sub: "Run on this machine, never through a shell",
       tools: take(LOCAL_KEY),
     });
   }
@@ -1936,25 +1984,29 @@ function downstreamHtml(snap: Snapshot, configFile: string, scripts: ScriptView[
   // config and the scripts on disk are read separately, so a save can land between the two.
   // Show it rather than drop it: a tool missing from this list is how you stop trusting it.
   for (const [key, tools] of groups) {
-    rows.push({ key, title: key, sub: "not in the config that was last read", tools });
+    rows.push({ key, title: key, sub: "Not in the config that was last read", tools });
   }
 
+  // One card, not two: what the list is for, then how to add to it. The config file's own words
+  // for these things are the config file's business.
   const intro = `<div class="card" id="downstream-list">
-      <h3>What this gateway calls</h3>
+      <h3>What this gateway can call</h3>
       <div class="meta">
-        One list: another MCP server, a REST API, a script you wrote, a local command — and the
-        tools bound to each. Written to the config file under <code>[[upstream]]</code> and
-        <code>[[tool]]</code> — proxies call a backend an upstream, so that is the word in the
-        file; it means the same thing as this screen.
+        Every service, script and command behind this gateway, with the tools each one gives your
+        clients. Open a row to rename a tool, export it or take it away.
       </div>
-      <div class="meta" style="margin-top:6px;opacity:.75"><code>${esc(configFile)}</code></div>
+      <div class="row">
+        <button id="c-open" class="primary">Add a downstream…</button>
+        <button id="pack-pick" class="ghost">Import a pack…</button>
+      </div>
+      <div class="meta where">Saved in <code>${brk(configFile)}</code></div>
     </div>`;
 
   if (rows.length === 0) {
     return (
       intro +
       `<div class="card">
-        <div class="meta">Nothing yet. Add one above, or import a pack.</div>
+        <div class="meta">Nothing yet. Add another MCP server, a REST API, a script you write or a local command, or import a pack.</div>
       </div>`
     );
   }
@@ -1963,14 +2015,12 @@ function downstreamHtml(snap: Snapshot, configFile: string, scripts: ScriptView[
     .map((r) => {
       const open = expanded.has(r.key);
       const tools = r.tools.length
-        ? `<table>
-             <thead><tr><th>Tool</th><th>Action</th><th>Limits</th><th>Description</th><th></th></tr></thead>
+        ? `<table class="fit">
              <tbody>${r.tools.map(toolRow).join("")}</tbody>
            </table>
            <div class="meta">
-             The name and description are what a client reads in <code>tools/list</code>, and
-             both are yours to change. A caller names a tool and never an action, so
-             re-labelling one changes nothing about what it does or where it goes.
+             A client reads each name and description. Changing them changes nothing about what a
+             tool does or where it goes.
            </div>`
         : `<div class="meta">${
             r.script
@@ -1981,20 +2031,20 @@ function downstreamHtml(snap: Snapshot, configFile: string, scripts: ScriptView[
 
       return `<div class="card">
         <div class="row svc-head" data-key="${esc(r.key)}" role="button" tabindex="0"
-             aria-expanded="${open}" style="margin-top:0;cursor:pointer">
-          <span class="twist">${open ? "▾" : "▸"}</span>
+             aria-expanded="${open}">
+          ${TWIST}
           ${
             r.healthy === undefined
-              ? `<span class="dot-gap"></span>`
+              ? ""
               : `<span class="dot ${r.healthy ? "ok" : "bad"}"
                        title="${r.healthy ? "Answering" : "Not answering its health probe"}"></span>`
           }
-          <code>${esc(r.title)}</code>
-          ${r.pills ?? ""}
-          <span class="pill">${r.tools.length} tool${r.tools.length === 1 ? "" : "s"}</span>
-          <span class="meta" style="margin-left:auto">${
-            r.healthy === false ? "not answering · " : ""
-          }${esc(r.sub)}</span>
+          <span class="svc-name"><code>${brk(r.title)}</code>${
+            r.address ? `<span class="meta">${brk(r.address)}</span>` : ""
+          }</span>
+          <span class="svc-facts">${
+            r.healthy === false ? `<span class="pill bad">Not answering</span>` : ""
+          }${r.pills ?? ""}<span class="meta">${brk(r.sub)} · ${plural(r.tools.length, "tool", "tools")}</span></span>
         </div>
         <div class="${open ? "" : "hidden"}">
           ${r.script ? scriptProblemHtml(r.script) : ""}${tools}${
@@ -2059,18 +2109,6 @@ function paintActions(snap: Snapshot, configFile: string, scriptList: ScriptView
   // The add-a-downstream flow lives in the modal now, start to finish, so this screen is only
   // ever what you already have.
   const html =
-    `<div class="card">
-           <h3>Add a downstream</h3>
-           <div class="meta">
-             Another MCP server, a REST API, a script you write, or a local command. It asks
-             which, then only for what that one needs — all four end up as the same thing:
-             tools a client can call.
-           </div>
-           <div class="row">
-             <button id="c-open" class="primary">Add a downstream…</button>
-             <button id="pack-pick" class="ghost">Import a pack…</button>
-           </div>
-         </div>` +
     downstreamHtml(snap, configFile, scriptList);
   if (!paint($("#actions"), html)) return;
 
@@ -2620,8 +2658,8 @@ async function stepModal(
 function tokenField(d: Draft): string {
   return `
     <div class="row">
-      <label class="meta" style="min-width:130px">Token</label>
-      <input id="c-token" type="password" style="min-width:300px"
+      <label class="meta" data-lab>Token</label>
+      <input id="c-token" type="password" class="f-wide"
              placeholder="only if the server needs one" value="${esc(d.token)}" />
     </div>
     <div class="meta">
@@ -2637,13 +2675,13 @@ function tokenField(d: Draft): string {
 function tokenFields(d: Draft): string {
   return `
     <div class="row">
-      <label class="meta" style="min-width:130px">Token from variable</label>
-      <input id="c-tokenenv" type="text" style="min-width:260px"
+      <label class="meta" data-lab>Token from variable</label>
+      <input id="c-tokenenv" type="text" class="f-wide"
              placeholder="e.g. TRACKER_TOKEN" value="${esc(d.token_env)}" />
     </div>
     <div class="row">
-      <label class="meta" style="min-width:130px">…or paste one</label>
-      <input id="c-token" type="password" style="min-width:260px"
+      <label class="meta" data-lab>…or paste one</label>
+      <input id="c-token" type="password" class="f-wide"
              placeholder="stored in the config file" value="${esc(d.token)}" />
     </div>
     <div class="meta">
@@ -2684,16 +2722,16 @@ function manualTools(d: Draft): string {
       const detail =
         d.kind === "http"
           ? `<input class="c-method" data-i="${i}" style="width:90px" value="${esc(t.method)}" placeholder="GET" />
-             <input class="c-path" data-i="${i}" style="min-width:220px" value="${esc(t.path)}" placeholder="/v1/notes/{id}" />`
+             <input class="c-path f-wide" data-i="${i}" value="${esc(t.path)}" placeholder="/v1/notes/{id}" />`
           : `<input class="c-cmd" data-i="${i}" style="width:140px" value="${esc(t.cmd)}" placeholder="df" />
-             <input class="c-args" data-i="${i}" style="min-width:180px" value="${esc(t.args)}" placeholder="-h  (one per space)" />`;
+             <input class="c-args f-wide" data-i="${i}" value="${esc(t.args)}" placeholder="-h  (one per space)" />`;
       return `<div class="row">
         <input class="c-name" data-i="${i}" style="width:150px" value="${esc(t.name)}" placeholder="tool name" />
         ${detail}
         <button class="ghost c-drop" data-i="${i}">Remove</button>
       </div>
       <div class="row">
-        <input class="c-desc" data-i="${i}" style="min-width:420px" value="${esc(t.description)}"
+        <input class="c-desc f-wide" data-i="${i}" value="${esc(t.description)}"
                placeholder="what it does — the caller sees this" />
       </div>`;
     })
@@ -2732,8 +2770,8 @@ function connectBody(d: Draft): string {
   const body =
     d.kind === "mcp"
       ? `<div class="row">
-           <label class="meta" style="min-width:130px">URL</label>
-           <input id="c-url" type="text" style="min-width:340px"
+           <label class="meta" data-lab>URL</label>
+           <input id="c-url" type="text" class="f-wide"
                   placeholder="http://127.0.0.1:23373/mcp" value="${esc(d.url)}" />
            <button id="c-discover" class="ghost">List its tools</button>
          </div>
@@ -2741,12 +2779,12 @@ function connectBody(d: Draft): string {
          ${discoveredList(d)}`
       : d.kind === "http"
         ? `<div class="row">
-             <label class="meta" style="min-width:130px">Base URL</label>
-             <input id="c-baseurl" type="text" style="min-width:340px"
+             <label class="meta" data-lab>Base URL</label>
+             <input id="c-baseurl" type="text" class="f-wide"
                     placeholder="https://api.example.com" value="${esc(d.base_url)}" />
            </div>
            <div class="row">
-             <label class="meta" style="min-width:130px">Sends the token as</label>
+             <label class="meta" data-lab>Sends the token as</label>
              <select id="c-auth">
                <option value="bearer"${d.auth === "bearer" ? " selected" : ""}>Authorization: Bearer</option>
                <option value="none"${d.auth === "none" ? " selected" : ""}>No credential</option>
@@ -3079,9 +3117,9 @@ let scriptDirty = false;
 let interpreterList: InterpreterView[] = [];
 
 const SEVERITY_LABEL: Record<Severity, string> = {
-  danger: "danger",
-  warn: "warn",
-  note: "note",
+  danger: "Danger",
+  warn: "Warning",
+  note: "Note",
 };
 
 /// The starter each interpreter gets, so a new script is a working program rather than a blank
@@ -3878,7 +3916,7 @@ function packScriptsHtml(p: PackPlan): string {
             <code>${esc(sc.name)}</code>
             <span class="pill">${esc(sc.interpreter)}</span>
             ${sc.sandboxed ? `<span class="pill ok">sandboxed</span>` : ""}
-            ${dangerous.has(sc.name) ? `<span class="sev sev-danger">danger</span>` : ""}
+            ${dangerous.has(sc.name) ? `<span class="sev sev-danger">Danger</span>` : ""}
             <span class="meta">${sc.lines} lines · ${sc.bytes} bytes</span>
             <span class="meta" style="margin-left:auto"><code>${esc(sc.sha256.slice(0, 16))}\u2026</code></span>
           </div>
@@ -4086,37 +4124,40 @@ function clientSummary(c: Client, owner: string): string {
   const wildcard = allowed.some((r) => r.tool === "*");
 
   const can = wildcard
-    ? `<span class="pill ok">every tool</span>`
+    ? `<span class="pill ok">Every tool</span>`
     : allowed.length
       ? `<span class="pill ok">${allowed.length} tool${allowed.length === 1 ? "" : "s"}</span>`
-      : `<span class="pill">nothing yet</span>`;
+      : `<span class="pill">No tools yet</span>`;
 
   const holds =
     c.identity === owner
-      ? `<span class="meta">the super token</span>`
+      ? `<span class="meta">Holds the super token</span>`
       : live
-        ? `<span class="meta">${live} live token${live === 1 ? "" : "s"}</span>`
+        ? `<span class="meta">${plural(live, "token", "tokens")}</span>`
         : c.tokens.length
-          ? `<span class="pill bad" title="Every token for this name is revoked. Nothing can present these rules — until something else authenticates as the same name.">no live token</span>`
-          : `<span class="meta">no token — authenticates through Access</span>`;
+          ? `<span class="pill bad" title="Every token for this name is revoked. Nothing can present these rules — until something else authenticates as the same name.">No working token</span>`
+          : `<span class="meta">No token, signs in through Cloudflare Access</span>`;
 
   return `${can} ${holds}`;
 }
 
+/// What a rule says, which is not what became of a call: a rule that asks is not waiting.
+const RULE_SAYS: Record<string, string> = { allow: "Yes", deny: "Never", ask: "Asks you" };
+
 function clientCard(c: Client, snap: Snapshot, owner: string): string {
   const open = expandedClients.has(c.identity);
-  const toolOptions = ['<option value="*">* (every tool)</option>']
+  const toolOptions = ['<option value="*">Every tool</option>']
     .concat(snap.tools.map((t) => `<option value="${esc(t.name)}">${esc(t.name)}</option>`))
     .join("");
 
   const rules = c.rules.length
-    ? `<table>
-         <thead><tr><th>Tool</th><th>May</th><th>Changed</th><th></th></tr></thead>
+    ? `<table class="fit">
+         <thead><tr><th>Tool</th><th>May it call it?</th><th>Changed</th><th></th></tr></thead>
          <tbody>${c.rules
            .map(
              (r) => `<tr>
-               <td><code>${esc(r.tool)}</code></td>
-               <td>${pill(r.decision)}</td>
+               <td>${r.tool === "*" ? "Every tool" : `<code>${brk(r.tool)}</code>`}</td>
+               <td>${pill(r.decision, RULE_SAYS[r.decision])}</td>
                <td class="meta">${ago(r.updated_at)}</td>
                <td><button class="danger ghost cl-forget" data-identity="${esc(r.identity)}" data-tool="${esc(r.tool)}">Remove</button></td>
              </tr>`,
@@ -4126,7 +4167,7 @@ function clientCard(c: Client, snap: Snapshot, owner: string): string {
     : `<div class="meta">No rules. Its first call waits here for your decision.</div>`;
 
   const tokens = c.tokens.length
-    ? `<table>
+    ? `<table class="fit">
          <thead><tr><th>Token</th><th>Last used</th><th></th><th></th></tr></thead>
          <tbody>${c.tokens.map(tokenRow).join("")}</tbody>
        </table>`
@@ -4134,26 +4175,26 @@ function clientCard(c: Client, snap: Snapshot, owner: string): string {
 
   return `<div class="card">
     <div class="row svc-head" data-client="${esc(c.identity)}" role="button" tabindex="0"
-         aria-expanded="${open}" style="margin-top:0;cursor:pointer">
-      <span class="twist">${open ? "▾" : "▸"}</span>
-      <code>${esc(c.identity)}</code>
-      <span style="margin-left:auto">${clientSummary(c, owner)}</span>
+         aria-expanded="${open}">
+      ${TWIST}
+      <span class="svc-name"><code>${brk(c.identity)}</code></span>
+      <span class="svc-facts">${clientSummary(c, owner)}</span>
     </div>
     <div class="${open ? "" : "hidden"}">
-      ${tokens ? `<h3 style="margin-top:0">Tokens</h3>${tokens}` : ""}
-      <h3 style="margin-top:${tokens ? "14px" : "0"}">Tools it may call</h3>
+      ${tokens ? `<h3>Tokens</h3>${tokens}` : ""}
+      <h3${tokens ? ` class="sub"` : ""}>Tools it may call</h3>
       <div class="row">
-        <select class="cl-tool" data-identity="${esc(c.identity)}">${toolOptions}</select>
-        <select class="cl-decision" data-identity="${esc(c.identity)}">
-          <option value="allow">allow</option>
-          <option value="deny">deny</option>
-          <option value="ask">ask</option>
+        <select class="cl-tool" aria-label="Tool" data-identity="${esc(c.identity)}">${toolOptions}</select>
+        <select class="cl-decision" aria-label="May it call it?" data-identity="${esc(c.identity)}">
+          <option value="allow">Yes</option>
+          <option value="deny">Never</option>
+          <option value="ask">Ask me each time</option>
         </select>
         <button class="ghost cl-add" data-identity="${esc(c.identity)}">Add rule</button>
         <button class="ghost cl-bundle" data-identity="${esc(c.identity)}">Claude Desktop bundle\u2026</button>
-        <span class="meta">
-          An exact tool beats <code>*</code>. With no rule at all, a call waits for you.
-        </span>
+      </div>
+      <div class="meta">
+        A rule for one tool beats the rule for every tool. With no rule at all, a call waits for you.
       </div>
       ${rules}
     </div>
@@ -4166,7 +4207,7 @@ function gatewayCard(a: Access): string {
   return `<div class="card">
     <h3>This gateway</h3>
     <table class="kv"><tbody>
-      <tr><td class="meta">Endpoint</td><td><code>${esc(a.endpoint)}</code></td></tr>
+      <tr><td class="meta">Address</td><td><code>${brk(a.endpoint)}</code></td></tr>
       <tr>
         <td class="meta">Super token</td>
         <td>
@@ -4177,7 +4218,7 @@ function gatewayCard(a: Access): string {
       </tr>
       <tr><td class="meta">Authenticates as</td><td><code>${esc(a.owner)}</code></td></tr>
     </tbody></table>
-    <div class="meta" style="margin-top:8px">
+    <div class="meta">
       The super token can call every tool. Give a client its own instead, so you can see what
       it did and take it away without changing anything else.
     </div>
@@ -4204,13 +4245,13 @@ function grantPickerHtml(snap: Snapshot): string {
           <label class="check group">
             <input type="checkbox" class="grant-all" data-group="${esc(g.key)}" />
             <span class="grow">
-              <code>${esc(g.label)}</code>
-              <span class="meta">${esc(g.sub)} · ${g.tools.length} tool${g.tools.length === 1 ? "" : "s"}</span>
+              <code>${brk(g.label)}</code>
+              <span class="meta">${brk(g.sub)} · ${g.tools.length} tool${g.tools.length === 1 ? "" : "s"}</span>
             </span>
           </label>
           <button type="button" class="ghost grant-twist" data-group="${esc(g.key)}"
                   aria-expanded="${open}" title="${open ? "Hide" : "Show"} the tools under this">
-            <span class="twist">${open ? "\u25be" : "\u25b8"}</span>
+            ${TWIST}
           </button>
         </div>
         <div class="grant-tools ${open ? "" : "hidden"}">${g.tools
@@ -4234,7 +4275,7 @@ function grantPickerHtml(snap: Snapshot): string {
 const expandedGrants = new Set<string>();
 
 /// Tools by the downstream they come from, labelled the way that downstream is labelled
-/// everywhere else — by its target, not by the name the config files it under.
+/// everywhere else: by its name, with its address beside it.
 function toolGroups(snap: Snapshot): { key: string; label: string; sub: string; tools: ToolInfo[] }[] {
   const byUpstream = new Map<string, ToolInfo[]>();
   const local: ToolInfo[] = [];
@@ -4249,8 +4290,8 @@ function toolGroups(snap: Snapshot): { key: string; label: string; sub: string; 
     .filter((u) => byUpstream.has(u.name))
     .map((u) => ({
       key: `up:${u.name}`,
-      label: u.target,
-      sub: u.kind,
+      label: u.name,
+      sub: `${u.kind} · ${u.target}`,
       tools: byUpstream.get(u.name)!,
     }));
   if (local.length) {
@@ -4294,8 +4335,6 @@ function wireGrantPicker(): void {
       b.closest(".grant-group")?.querySelector(".grant-tools")?.classList.toggle("hidden", !open);
       b.setAttribute("aria-expanded", String(open));
       b.title = `${open ? "Hide" : "Show"} the tools under this`;
-      const tw = b.querySelector(".twist");
-      if (tw) tw.textContent = open ? "\u25be" : "\u25b8";
       // No repaint here, so no pending anything: the group can be brought into view at once,
       // because the element is still the one that was clicked.
       if (open) {
@@ -4331,7 +4370,7 @@ function clientsHtml(snap: Snapshot, rules: IdentityRule[], access: Access): str
            change it later on its own row.
          </div>
          <div class="row">
-           <input id="token-name" type="text" placeholder="What is it for? e.g. Claude Desktop" />
+           <input id="token-name" class="f-wide" type="text" aria-label="What the token is for" placeholder="What is it for? e.g. Claude Desktop" />
            <button id="issue" class="primary">Issue</button>
            <button id="issue-cancel" class="ghost">Cancel</button>
          </div>
@@ -4399,7 +4438,7 @@ function issuedPanelHtml(): string {
          </div>
          <div class="meta">
            Desktop installs a bundle and asks for the token; every other client takes a URL and
-           an <code>Authorization</code> header. The endpoint is on this screen, under
+           an <code>Authorization</code> header. The address is on this screen, under
            <strong>This gateway</strong>.
          </div>
        </div>`;
@@ -4439,10 +4478,10 @@ function upstreamIsBeingEdited(): boolean {
 function toolRow(t: ToolInfo): string {
   if (editingTool?.name === t.name) {
     return `<tr>
-      <td colspan="5">
+      <td colspan="2">
         <div class="row">
-          <input id="tf-name" style="width:190px" value="${esc(editingTool.new_name)}" />
-          <input id="tf-desc" style="min-width:340px" value="${esc(editingTool.description)}"
+          <input id="tf-name" class="f-name" aria-label="Name" value="${esc(editingTool.new_name)}" />
+          <input id="tf-desc" class="f-wide" aria-label="Description" value="${esc(editingTool.description)}"
                  placeholder="what a caller should understand this does" />
         </div>
         <div class="row">
@@ -4456,21 +4495,22 @@ function toolRow(t: ToolInfo): string {
       </td>
     </tr>`;
   }
+  const facts = [
+    t.read_only ? "Only reads" : "",
+    t.idempotent ? "Never runs twice for one request" : "",
+    t.rate_limit
+      ? `At most ${t.rate_limit.per_hour} an hour, ${t.rate_limit.min_spacing_secs} s apart`
+      : "",
+  ].filter(Boolean);
   return `<tr>
-    <td><code>${esc(t.name)}</code></td>
-    <td class="meta">${esc(t.action)}${
-      // What it actually spawns. "exec" on its own says nothing about what you are allowing,
-      // and until now the only way to find out was to open the configuration file.
-      t.command ? `<div class="cmdline"><code>${esc(t.command)}</code></div>` : ""
-    }</td>
-    <td>${[
-      t.idempotent ? "idempotent" : "",
-      t.rate_limit ? `${t.rate_limit.per_hour}/h, ${t.rate_limit.min_spacing_secs}s apart` : "",
-    ]
-      .filter(Boolean)
-      .map((x) => `<span class="pill">${esc(x)}</span>`)
-      .join(" ")}</td>
-    <td class="meta">${esc(t.description)}</td>
+    <td><code>${brk(t.name)}</code>
+      ${t.description ? `<div class="meta">${esc(t.description)}</div>` : ""}
+      ${
+        // What it actually spawns. "exec" on its own says nothing about what you are allowing,
+        // and until now the only way to find out was to open the configuration file.
+        t.command ? `<div class="meta cmdline">Runs <code>${brk(t.command)}</code></div>` : ""
+      }
+      ${facts.length ? `<div class="meta">${facts.map(esc).join(" · ")}</div>` : ""}</td>
     <td class="tool-acts">
       <button class="ghost tf-edit" data-name="${esc(t.name)}">Edit</button>
       <button class="ghost tf-export" data-name="${esc(t.name)}">Export</button>
@@ -4746,11 +4786,11 @@ async function copy(text: string, button: HTMLElement): Promise<void> {
 /// issuing, and it is how a row is matched to a client's own records.
 function tokenRow(t: TokenInfo): string {
   const state = t.revoked_at
-    ? `<span class="pill bad">revoked</span>`
-    : `<span class="pill ok">active</span>`;
+    ? `<span class="pill bad">Revoked</span>`
+    : `<span class="pill ok">Works</span>`;
   return `<tr>
-    <td>${esc(t.name)} <code class="meta">ghd_${esc(t.id)}…</code></td>
-    <td class="meta">${t.last_used_at ? ago(t.last_used_at) : "never used"}</td>
+    <td>${esc(t.name)} <code class="meta token-id">ghd_${esc(t.id)}…</code></td>
+    <td class="meta">${t.last_used_at ? ago(t.last_used_at) : "Never used"}</td>
     <td>${state}</td>
     <td>${
       t.revoked_at
@@ -4804,8 +4844,8 @@ function publishEditor(f: PublishForm, pending: Saved | null): string {
     ${banner}
 
     <div class="row">
-      <label class="meta" for="pub-via" style="min-width:120px">Reachable by</label>
-      <select id="pub-via" style="min-width:320px">${options}</select>
+      <label class="meta" for="pub-via" data-lab>Reachable by</label>
+      <select id="pub-via" class="f-wide">${options}</select>
     </div>
     <div class="meta" id="pub-hint" style="margin-top:6px">
       ${esc(BACKENDS.find((b) => b.value === f.via)?.hint ?? "")}
@@ -4813,8 +4853,8 @@ function publishEditor(f: PublishForm, pending: Saved | null): string {
 
     <div id="pub-cloudflare" class="${f.via === "cloudflare" || f.via === "auto" ? "" : "hidden"}">
       <div class="row">
-        <label class="meta" for="pub-hostname" style="min-width:120px">Hostname</label>
-        <input id="pub-hostname" type="text" style="min-width:320px"
+        <label class="meta" for="pub-hostname" data-lab>Hostname</label>
+        <input id="pub-hostname" type="text" class="f-wide"
                placeholder="gatehound.yourdomain.com" value="${esc(f.hostname)}" />
       </div>
       <div class="meta">
@@ -4822,12 +4862,12 @@ function publishEditor(f: PublishForm, pending: Saved | null): string {
         is the tunnel's own configuration.
       </div>
       <div class="row">
-        <label class="meta" for="pub-token" style="min-width:120px">Tunnel token</label>
+        <label class="meta" for="pub-token" data-lab>Tunnel token</label>
         <!-- "new-password" rather than "off": browsers ignore "off" on a password field and
              offer a saved website password, and this one is blank-means-keep, so an autofill
              nobody noticed would replace the stored tunnel token on the next save. -->
-        <input id="pub-token" type="password" autocomplete="new-password" style="min-width:320px"
-               placeholder="${f.has_token ? "stored — leave blank to keep" : "paste a remotely-managed tunnel's token"}" />
+        <input id="pub-token" type="password" autocomplete="new-password" class="f-wide"
+               placeholder="${f.has_token ? "Stored. Leave blank to keep it" : "paste a remotely-managed tunnel's token"}" />
         ${f.has_token ? `<button id="pub-forget" class="ghost">Forget</button>` : ""}
       </div>
       <div class="meta">
@@ -4849,7 +4889,7 @@ function publishEditor(f: PublishForm, pending: Saved | null): string {
       </div>
     </div>
 
-    <h3 style="margin-top:14px">Cloudflare Access</h3>
+    <h3 class="sub">Cloudflare Access</h3>
 
     <!-- Shown when it is needed or already set. Hidden, never removed: the fields are read
          back by id on save, so a missing one would read as blank and quietly clear whatever
@@ -4868,13 +4908,13 @@ function publishEditor(f: PublishForm, pending: Saved | null): string {
         application guarding the gateway's hostname — not the one guarding any other site.
       </div>
       <div class="row">
-        <label class="meta" for="pub-team" style="min-width:120px">Team domain</label>
-        <input id="pub-team" type="text" style="min-width:320px"
+        <label class="meta" for="pub-team" data-lab>Team domain</label>
+        <input id="pub-team" type="text" class="f-wide"
                placeholder="yourteam.cloudflareaccess.com" value="${esc(f.access_team_domain)}" />
       </div>
       <div class="row">
-        <label class="meta" for="pub-aud" style="min-width:120px">AUD tag</label>
-        <input id="pub-aud" type="text" style="min-width:320px"
+        <label class="meta" for="pub-aud" data-lab>AUD tag</label>
+        <input id="pub-aud" type="text" class="f-wide"
                placeholder="from the application's Overview tab" value="${esc(f.access_aud)}" />
       </div>
     </div>
@@ -4905,8 +4945,8 @@ function publishPanel(p: PublishInfo): string {
   const liveness =
     st.state === "published"
       ? st.confirmed
-        ? ` <span class="pill ok">connected</span>`
-        : ` <span class="pill">starting…</span>`
+        ? ` <span class="pill ok">Connected</span>`
+        : ` <span class="pill">Starting…</span>`
       : "";
 
   const backend =
@@ -4915,7 +4955,7 @@ function publishPanel(p: PublishInfo): string {
         ? "none, by configuration"
         : `none — <code>${esc(p.configured)}</code> found nothing set up on this machine`
       : st.state === "failed"
-        ? `<code>${esc(st.via)}</code> <span class="pill bad">failed</span>`
+        ? `<code>${esc(st.via)}</code> <span class="pill bad">Failed</span>`
         : (st.via === p.configured
             ? `<code>${esc(st.via)}</code>`
             : `<code>${esc(st.via)}</code> <span class="meta">(configured: ${esc(p.configured)})</span>`) +
@@ -4924,7 +4964,7 @@ function publishPanel(p: PublishInfo): string {
   const url =
     st.state === "published" && st.url
       ? `<tr><td class="meta">Public URL</td><td>
-           <code>${esc(st.url)}</code>
+           <code>${brk(st.url)}</code>
            <button id="copy-url" class="ghost">Copy</button>
          </td></tr>`
       : st.state === "published"
@@ -4943,7 +4983,7 @@ function publishPanel(p: PublishInfo): string {
               ? "Not needed — nothing off this machine can reach it."
               : "Not needed — a device had to join your tailnet to get here."
           }</span>`
-        : `<span class="pill bad">none</span>`;
+        : `<span class="pill bad">Nothing</span>`;
 
   // Only worth shouting about when it is actually true right now: an internet reach with the
   // token as the only factor. A configuration that intends that but has not started is the
@@ -4951,11 +4991,11 @@ function publishPanel(p: PublishInfo): string {
   const exposed =
     reach === "internet" && p.second_factor.kind === "none"
       ? `<div class="notice warn">
-           <strong>The bearer token is the only thing in the way.</strong>
+           <strong>A token is all that protects this gateway.</strong>
            <div class="meta">
              Anyone who learns a token has whatever that token may call, from anywhere.
-             Put Cloudflare Access in front (<code>[auth.access]</code>), or publish over
-             Tailscale instead so only your own devices can reach it.
+             Put Cloudflare Access in front, below, or publish over Tailscale instead so only
+             your own devices can reach it.
            </div>
          </div>`
       : "";

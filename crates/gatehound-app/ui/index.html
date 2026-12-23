@@ -1,14 +1,15 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-app="desktop">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0b0d18" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#eef0f7" media="(prefers-color-scheme: light)" />
     <title>MCP Gatehound</title>
-    <!-- Design system v2.0: the look is copied verbatim from chen97/todo by tools/sync-look.sh
+    <!-- Design system v2.1: the look is copied verbatim from chen97/todo by tools/sync-look.sh
          into public/look/. Load order: tokens, this app's components, the glass layer, then the
-         desktop-app shell, which keeps the sidebar at every window size. The app's own CSS is in
+         app shell. `data-app="desktop"` on <html> is what keeps the sidebar and the desktop text sizes
+         at every window size. The app's own CSS is in
          public/ too, so Vite serves it as written and cannot reorder it after the glass layer. -->
     <link rel="stylesheet" href="/look/tokens.css" />
     <link rel="stylesheet" href="/app.css" />
