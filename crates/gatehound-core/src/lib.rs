@@ -65,23 +65,26 @@ pub mod testing {
     /// The helper program, by absolute path.
     ///
     /// `CARGO_BIN_EXE_*` is set for integration tests and not for unit tests, so resolve it from
-    /// the running test binary instead: `target/<profile>/deps/<test>` sits one level below
-    /// `target/<profile>/examples/`, where cargo puts a built example.
+    /// the running test binary instead. Cargo puts a built example in `target/<profile>/examples/`
+    /// and the test binary somewhere below `target/<profile>/`: in `deps/` up to Rust 1.99, in
+    /// `build/<package>/<hash>/out/` from 1.100. So look for `examples/` in each folder above the
+    /// test binary, nearest first, rather than counting levels.
     pub fn helper() -> String {
-        let mut p = std::env::current_exe().expect("the running test binary has a path");
-        p.pop();
-        if p.file_name().is_some_and(|n| n == "deps") {
-            p.pop();
-        }
-        p.push("examples");
-        p.push(format!("testproc{}", std::env::consts::EXE_SUFFIX));
-        assert!(
-            p.exists(),
-            "the testproc example is missing at {} — `cargo test` builds it; a bare \
-             `cargo test --lib` does not",
-            p.display()
-        );
-        p.display().to_string()
+        let exe = std::env::current_exe().expect("the running test binary has a path");
+        let name = format!("testproc{}", std::env::consts::EXE_SUFFIX);
+        exe.ancestors()
+            .skip(1)
+            .map(|dir| dir.join("examples").join(&name))
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| {
+                panic!(
+                    "no examples/{name} in any folder above {} — `cargo test` builds it; a bare \
+                     `cargo test --lib` does not",
+                    exe.display()
+                )
+            })
+            .display()
+            .to_string()
     }
 
     /// Arguments for the helper, as owned strings.
